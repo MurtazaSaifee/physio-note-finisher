@@ -68,6 +68,7 @@ export function ExportShareScreen({
 }: ExportShareScreenProps): React.JSX.Element {
   const [mode, setMode] = useState<ExportMode>("fullNote");
   const [pendingAction, setPendingAction] = useState<string | null>(null);
+  const [copiedNotice, setCopiedNotice] = useState("");
   const patientProfileQuery = usePatientProfile(patientId);
   const priorSessionQuery = usePriorSession(patientId, sessionId);
   const profileQuery = useGetProfile();
@@ -98,7 +99,7 @@ export function ExportShareScreen({
   async function recordExportAction(input: {
     patientId: string;
     sessionId: string;
-    action: "saved" | "shared" | "copied";
+    action: "saved" | "shared" | "share_opened" | "copied";
     type: "fullNote" | "patientSummary";
     format: "pdf" | "text";
   }) {
@@ -212,6 +213,7 @@ export function ExportShareScreen({
       </View>
 
       <View style={styles.previewShell}>
+        <ScrollView nestedScrollEnabled testID="export-share-preview-scroll">
         <View style={styles.previewCard}>
           <Text style={styles.patientName}>{resolvedPatientName}</Text>
           {resolvedDateOfBirth || resolvedRecordId ? (
@@ -229,21 +231,28 @@ export function ExportShareScreen({
               : resolvedSummary || "Preparing the patient summary for export."}
           </Text>
         </View>
+        </ScrollView>
       </View>
 
       <View style={styles.modeRow}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Full Note export mode" accessibilityHint="Shows actions for the full finalized note." accessibilityState={{ selected: mode === "fullNote" }} onPress={() => setMode("fullNote")} testID="export-share-full-note-mode-chip" style={[styles.modeChip, mode === "fullNote" ? styles.modeChipActive : null]}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Full Note export mode" accessibilityHint="Shows actions for the full finalized note." accessibilityState={{ selected: mode === "fullNote" }} onPress={() => { setMode("fullNote"); setCopiedNotice(""); }} testID="export-share-full-note-mode-chip" style={[styles.modeChip, mode === "fullNote" ? styles.modeChipActive : null]}>
           <Text style={mode === "fullNote" ? styles.modeChipTextActive : styles.modeChipText}>Full Note</Text>
         </Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel="Patient Summary export mode" accessibilityHint="Shows actions for the patient-facing summary." accessibilityState={{ selected: mode === "patientSummary" }} onPress={() => setMode("patientSummary")} testID="export-share-patient-summary-mode-chip" style={[styles.modeChip, mode === "patientSummary" ? styles.modeChipActive : null]}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Patient Summary export mode" accessibilityHint="Shows actions for the patient-facing summary." accessibilityState={{ selected: mode === "patientSummary" }} onPress={() => { setMode("patientSummary"); setCopiedNotice(""); }} testID="export-share-patient-summary-mode-chip" style={[styles.modeChip, mode === "patientSummary" ? styles.modeChipActive : null]}>
           <Text style={mode === "patientSummary" ? styles.modeChipTextActive : styles.modeChipText}>Patient Summary</Text>
         </Pressable>
       </View>
 
+      {copiedNotice ? (
+        <Text style={styles.copiedNotice} accessibilityLiveRegion="polite" testID="export-share-copied-notice">
+          {copiedNotice}
+        </Text>
+      ) : null}
+
       {mode === "fullNote" ? (
         <View style={styles.actionsColumn}>
           <MeridianButton
-            label={pendingAction === "share-pdf" ? "Sharing..." : "Share PDF"}
+            label={pendingAction === "share-pdf" ? "Opening..." : "Share as PDF"}
             disabled={!isFullNoteReady || pendingAction !== null}
             onPress={() =>
               void runAction(
@@ -274,19 +283,20 @@ export function ExportShareScreen({
               variant="secondary"
               disabled={!isFullNoteReady || pendingAction !== null}
               onPress={() =>
-                void runAction("copy-note", () =>
-                  copyFinalNote({
+                void runAction("copy-note", async () => {
+                  await copyFinalNote({
                     finalNote: resolvedFinalNote,
                     patientId,
                     sessionId,
                     recordExportAction,
-                  }),
-                )
+                  });
+                  setCopiedNotice("Copied. It clears from the clipboard in 2 minutes.");
+                })
               }
               testID="export-share-copy-note-button"
             />
             <MeridianButton
-              label={pendingAction === "export-pdf" ? "Saving..." : "Save as PDF"}
+              label={pendingAction === "export-pdf" ? "Saving..." : "Save PDF"}
               variant="secondary"
               disabled={!isFullNoteReady || pendingAction !== null}
               onPress={() =>
@@ -308,7 +318,7 @@ export function ExportShareScreen({
                       sections: resolvedSections,
                       recordExportAction,
                     }),
-                  "PDF saved to device and recorded.",
+                  "PDF saved on this phone in the Physio Note Finisher folder, and the export was recorded. Saved PDFs are removed after 7 days.",
                 )
               }
               testID="export-share-export-pdf-button"
@@ -337,7 +347,7 @@ export function ExportShareScreen({
             testID="export-share-share-summary-text-button"
             />
           <MeridianButton
-            label="Export Summary PDF"
+            label="Share as PDF"
             variant="secondary"
             disabled={!isSummaryReady || pendingAction !== null}
             onPress={() =>
@@ -365,7 +375,7 @@ const styles = StyleSheet.create({
   screen: {
     padding: meridian.spacing.lg,
     gap: meridian.spacing.lg,
-    backgroundColor: meridian.color.surface,
+    backgroundColor: meridian.color.background,
   },
   centeredState: {
     flex: 1,
@@ -395,6 +405,8 @@ const styles = StyleSheet.create({
     color: meridian.color.text,
   },
   previewShell: {
+    // Fixed height so the mode chips and buttons stay put when the mode changes.
+    height: 380,
     backgroundColor: meridian.color.surfaceMuted,
     borderRadius: meridian.radius.dock,
     padding: meridian.spacing.sm,
@@ -454,6 +466,10 @@ const styles = StyleSheet.create({
   modeChipTextActive: {
     color: meridian.color.primary,
     fontWeight: "600",
+  },
+  copiedNotice: {
+    ...typography.label,
+    color: meridian.color.success,
   },
   actionsColumn: {
     gap: meridian.spacing.md,

@@ -1,0 +1,145 @@
+appId: ${APP_ID}
+---
+# Offline edit then sync. A note edited in airplane mode is queued on the
+# device and reaches the server once the device is back online, including
+# when the app is closed and reopened while still offline.
+# The server is checked through the API (API_URL).
+- setAirplaneMode: disabled
+- runFlow:
+    label: Sign in
+    file: signin.yml
+- evalScript: ${output.offlineEdit = 'Offline plan edit ' + Date.now()}
+- evalScript: ${output.offlineEditAfterRestart = 'Offline edit after restart ' + Date.now()}
+
+# Let the phone settle back online before the note is created.
+- runScript:
+    file: wait.js
+    env:
+      WAIT_MS: 5000
+
+# Start a note online, so it exists on the server.
+- scrollUntilVisible:
+    element:
+      text: Open patient record for Priya Nair.*
+    direction: DOWN
+    timeout: 20000
+- tapOn:
+    text: Open patient record for Priya Nair.*
+- tapOn:
+    id: patient-profile-new-session-button
+- tapOn:
+    id: start-session-write-manually-button
+- tapOn:
+    id: note-subjective-row
+- tapOn:
+    id: note-subjective-input
+- inputText: Neck stiffness easing after desk set-up changes
+- tapOn:
+    id: note-back-button
+- runFlow: dismiss-debug-toast.yml
+- tapOn:
+    id: note-continue-final-review-button
+- scrollUntilVisible:
+    element:
+      id: note-final-review-back-button
+    direction: DOWN
+    timeout: 30000
+- tapOn:
+    id: note-final-review-back-button
+
+# Edit it offline: the app keeps the change and says it is queued.
+- setAirplaneMode: enabled
+- runScript:
+    file: wait.js
+    env:
+      WAIT_MS: 8000
+- tapOn:
+    id: note-plan-row
+- tapOn:
+    id: note-plan-input
+- inputText: ${output.offlineEdit}
+- tapOn:
+    id: note-back-button
+- runFlow: dismiss-debug-toast.yml
+- tapOn:
+    id: note-continue-final-review-button
+# With no connection the note opens the last step, says it is waiting to
+# send, and Finalize is explained and turned off.
+- extendedWaitUntil:
+    visible:
+      id: note-finalize-needs-connection
+    timeout: 15000
+- assertVisible: Waiting to send
+- assertVisible:
+    id: note-finalize-action-button
+    enabled: false
+- runScript:
+    label: The edit has not reached the server
+    file: check-note-on-server.js
+    env:
+      PATIENT_ID: demo-pt-priya
+      TEXT: ${output.offlineEdit}
+      EXPECT: absent
+
+# Back online: the queued edit syncs by itself.
+- setAirplaneMode: disabled
+- runScript:
+    label: The edit reaches the server
+    file: check-note-on-server.js
+    env:
+      PATIENT_ID: demo-pt-priya
+      TEXT: ${output.offlineEdit}
+      EXPECT: present
+
+# Back to Review, edit offline again, then close and reopen the app. The
+# clinician stays signed in, and the edit syncs once back online.
+- scrollUntilVisible:
+    element:
+      id: note-final-review-back-button
+    direction: DOWN
+    timeout: 30000
+- tapOn:
+    id: note-final-review-back-button
+- setAirplaneMode: enabled
+- runScript:
+    file: wait.js
+    env:
+      WAIT_MS: 8000
+- tapOn:
+    id: note-assessment-row
+- tapOn:
+    id: note-assessment-input
+- inputText: ${output.offlineEditAfterRestart}
+- tapOn:
+    id: note-back-button
+- runFlow: dismiss-debug-toast.yml
+- tapOn:
+    id: note-continue-final-review-button
+# With no connection the note opens the last step, says it is waiting to
+# send, and Finalize is explained and turned off.
+- extendedWaitUntil:
+    visible:
+      id: note-finalize-needs-connection
+    timeout: 15000
+- assertVisible: Waiting to send
+- assertVisible:
+    id: note-finalize-action-button
+    enabled: false
+- killApp
+# The debug build loads its code from Metro, which is unreachable in airplane
+# mode, so the phone comes back online just before the app is reopened. The
+# queued edit must survive the close and still reach the server.
+- setAirplaneMode: disabled
+- launchApp
+- runScript: wait-for-auth-bootstrap.js
+- assertNotVisible:
+    id: signin-submit-button
+- assertVisible:
+    id: bottom-nav-patients
+- runScript:
+    label: The edit made before the restart reaches the server
+    file: check-note-on-server.js
+    env:
+      PATIENT_ID: demo-pt-priya
+      TEXT: ${output.offlineEditAfterRestart}
+      EXPECT: present

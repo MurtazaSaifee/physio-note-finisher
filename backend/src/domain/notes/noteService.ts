@@ -12,6 +12,7 @@ import type {
   SoapSections,
 } from "../../../../shared/contracts/notes.js";
 import type { NoteStatus } from "../../../../shared/contracts/sessions.js";
+import { NOTE_STATUS_VALUES, dbEnum, dbStringArray } from "../../data/dbValues.js";
 
 export { PatientNotFoundError };
 
@@ -34,6 +35,24 @@ export class NoteFinalizedError extends Error {
     super("Note already finalized");
     this.name = "NoteFinalizedError";
   }
+}
+
+/**
+ * AI drafts list the examination as "- Item: ___". A note cannot be
+ * finalized while any blank is left: each one is filled in or deleted, so
+ * nothing the model suggested is signed off unread.
+ */
+export class NoteHasUnfilledBlanksError extends Error {
+  constructor(readonly blankCount: number) {
+    super(`Note has ${blankCount} unfilled ___ ${blankCount === 1 ? "item" : "items"}`);
+    this.name = "NoteHasUnfilledBlanksError";
+  }
+}
+
+export function countUnfilledBlanks(sections: Array<string | null | undefined>): number {
+  return sections
+    .flatMap((section) => (section ?? "").split("\n"))
+    .filter((line) => /_{3,}/.test(line)).length;
 }
 
 type SessionWithProgressNoteRow = Prisma.SessionGetPayload<{
@@ -112,7 +131,7 @@ function toResponse(
     patientId: string;
     startedAt: Date;
     visitType: string;
-    noteStatus: NoteStatus;
+    noteStatus: string;
     patientSummary: string | null;
     createdAt: Date;
     updatedAt: Date;
@@ -125,7 +144,7 @@ function toResponse(
     sessionId: session.id,
     startedAt: session.startedAt.toISOString(),
     visitType: session.visitType,
-    noteStatus: session.noteStatus,
+    noteStatus: dbEnum(session.noteStatus, NOTE_STATUS_VALUES, "Session.noteStatus"),
     patientSummary: session.patientSummary,
     sections: {
       subjective: note.subjective,
@@ -136,7 +155,7 @@ function toResponse(
     templateKey: note.templateKey as ProgressNoteResponse["templateKey"],
     templateProvenance: {
       templateLabel: note.templateSnapshotLabel ?? null,
-      categoryLabels: note.templateSnapshotCategories ?? [],
+      categoryLabels: dbStringArray(note.templateSnapshotCategories, "ProgressNote.templateSnapshotCategories"),
       source: (note.templateSnapshotSource ?? null) as NonNullable<ProgressNoteResponse["templateProvenance"]>["source"],
       applyMode: (note.templateApplyMode ?? null) as NonNullable<ProgressNoteResponse["templateProvenance"]>["applyMode"],
     },
@@ -151,7 +170,7 @@ function toLifecycleResponse(
     patientId: string;
     startedAt: Date;
     visitType: string;
-    noteStatus: NoteStatus;
+    noteStatus: string;
     patientSummary: string | null;
     createdAt: Date;
     updatedAt: Date;
@@ -284,7 +303,7 @@ async function updateSessionFinalNote(input: {
   patientId: string;
   startedAt: Date;
   visitType: string;
-  noteStatus: NoteStatus;
+  noteStatus: string;
   patientSummary: string | null;
   createdAt: Date;
   updatedAt: Date;
@@ -691,15 +710,18 @@ export async function saveManualNote(input: {
   };
   const changed = countChangedSections(beforeSections, afterSections);
 
-  await createAuditEvent({
-    eventType: "sectionEdited",
-    sessionId: input.sessionId,
-    userId: input.userId,
-    clinicId: input.clinicId,
-    metadata: changed.count === 1 && changed.sectionName
-      ? { sectionName: changed.sectionName }
-      : {},
-  });
+  // A save that changed no section is not an edit, so it is not logged as one.
+  if (changed.count > 0) {
+    await createAuditEvent({
+      eventType: "sectionEdited",
+      sessionId: input.sessionId,
+      userId: input.userId,
+      clinicId: input.clinicId,
+      metadata: changed.count === 1 && changed.sectionName
+        ? { sectionName: changed.sectionName }
+        : {},
+    });
+  }
 
   return toResponse(updatedSession, note);
 }
@@ -717,6 +739,10 @@ export async function finalizeManualNote(input: {
   }
 
   const note = requireProgressNote(session);
+  const blankCount = countUnfilledBlanks([note.subjective, note.objective, note.assessment, note.plan]);
+  if (blankCount > 0) {
+    throw new NoteHasUnfilledBlanksError(blankCount);
+  }
   const updatedSession = await updateSessionFinalNote({
     clinicId: input.clinicId,
     sessionId: input.sessionId,

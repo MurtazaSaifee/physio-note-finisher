@@ -189,6 +189,7 @@ function normalizeOtpSendResponse(payload: unknown): OtpSendResponse {
   if (
     payload.error === "otp_resend_too_soon" ||
     payload.error === "otp_resend_limit_reached" ||
+    payload.error === "otp_daily_limit_reached" ||
     payload.error === "otp_delivery_failed"
   ) {
     result.error = payload.error;

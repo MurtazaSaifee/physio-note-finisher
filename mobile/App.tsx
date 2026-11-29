@@ -13,7 +13,10 @@ import { ForgotPasswordScreen } from "./app/(auth)/forgot-password";
 import { ClinicalSettingsScreen } from "./app/(app)/settings";
 import { PasswordChangeScreen } from "./app/(app)/settings/password";
 import { useGetProfile } from "./features/settings/api/useGetProfile";
-import { clearOfflinePhiData } from "./features/offline/storage/queueStore";
+import { hasOfflineWork } from "./features/offline/storage/queueStore";
+import { runBackGuard } from "./features/ui/backGuard";
+import { takeSessionExpired, takeSignInNotice } from "./features/auth/sessionNotice";
+import { clearSignUpDraft } from "./features/auth/signUpDraft";
 import {
   AuthProvider,
   useAuth,
@@ -35,13 +38,14 @@ import type { CopyForwardScaffold } from "../shared/contracts/sessions";
 import type { VoiceUploadCompleteResponse } from "../shared/contracts/voice";
 import { StartSessionScreen } from "./features/intake/screens/StartSessionScreen";
 import { TemplateLibraryScreen } from "./features/intake/screens/TemplateLibraryScreen";
+import type { ResumeTarget } from "./features/patients/components/ContinueCard";
 import { PatientListScreen } from "./features/patients/screens/PatientListScreen";
 import { CreatePatientScreen } from "./features/patients/screens/CreatePatientScreen";
 import { PatientProfileScreen } from "./features/patients/screens/PatientProfileScreen";
-import { PriorSessionScreen } from "./features/patients/screens/PriorSessionScreen";
 import { resolveApiBaseUrl } from "./features/runtime/apiBaseUrl";
 import { MeridianProvider } from "./features/ui/meridian/MeridianProvider";
-import { MeridianButton } from "./features/ui/meridian/primitives";
+import { MeridianButton, MeridianEmptyState } from "./features/ui/meridian/primitives";
+import { READING_MAX_WIDTH, useAdaptiveLayout } from "./features/ui/meridian/layout";
 import { meridian } from "./features/ui/meridian/tokens";
 import { MeridianProtectedShell, MeridianDestinationKey } from "./features/ui/meridian/shell";
 import { AppSyncOverlay } from "./features/offline/components/AppSyncOverlay";
@@ -50,8 +54,10 @@ import { VoiceCaptureScreen } from "./features/voice/screens/VoiceCaptureScreen"
 import { useDeleteRecording } from "./features/voice/hooks/useDeleteRecording";
 import { CalendarScreen } from "./features/appointments/screens/CalendarScreen";
 import { NewAppointmentScreen } from "./features/appointments/screens/NewAppointmentScreen";
+import { ChangeTimeScreen } from "./features/appointments/screens/ChangeTimeScreen";
 import { AppointmentDetailScreen } from "./features/appointments/screens/AppointmentDetailScreen";
 import { ExportShareScreen } from "./features/exports/screens/ExportShareScreen";
+import type { LastVisitSeed } from "./features/intake/screens/StartSessionScreen";
 import { ReadOnlyNotePreviewScreen } from "./features/exports/screens/ReadOnlyNotePreviewScreen";
 import { AuditHistoryScreen } from "./features/audit/screens/AuditHistoryScreen";
 
@@ -64,7 +70,6 @@ type ScreenKey =
   | "template-editor"
   | "voice-capture"
   | "transcript-review"
-  | "prior-session"
   | "note"
   | "settings"
   | "settings-password"
@@ -113,10 +118,16 @@ function createSessionManager(): ProviderSessionManager {
 function ShellPanel({
   active,
   persist = false,
+  column = false,
+  width,
   children,
 }: {
   active: boolean;
   persist?: boolean;
+  /** Keep the screen in a centred reading column (wide screens, single pane). */
+  column?: boolean;
+  /** Fixed width for the list pane of a two-pane layout. */
+  width?: number;
   children: React.ReactNode;
 }): React.JSX.Element | null {
   if (!active && !persist) {
@@ -125,9 +136,29 @@ function ShellPanel({
   return (
     <View
       pointerEvents={active ? "auto" : "none"}
-      style={[styles.panel, !active && persist && styles.panelHidden]}
+      style={[
+        styles.panel,
+        width !== undefined && [styles.listPane, { width }],
+        !active && persist && styles.panelHidden,
+      ]}
     >
-      {children}
+      {column ? <View style={styles.readingColumn}>{children}</View> : children}
+    </View>
+  );
+}
+
+function DetailPlaceholder({
+  title,
+  message,
+  testID,
+}: {
+  title: string;
+  message: string;
+  testID: string;
+}): React.JSX.Element {
+  return (
+    <View style={styles.detailPlaceholder}>
+      <MeridianEmptyState title={title} message={message} testID={testID} />
     </View>
   );
 }
@@ -179,21 +210,51 @@ function MissingClinicState({
 
 function AppShell(): React.JSX.Element {
   const { status, signIn, applyTokens } = useAuth();
+  const layout = useAdaptiveLayout();
   const profileQuery = useGetProfile();
   const [screen, setScreenRaw] = useState<ScreenKey>("patients");
   const setScreen = useCallback((next: ScreenKey) => {
     setScreenRaw(next);
   }, []);
   const [authScreen, setAuthScreen] = useState<AuthScreenKey>("sign-in");
+  const [sessionExpired, setSessionExpired] = useState(false);
+  const [signInNoticeText, setSignInNoticeText] = useState<string | null>(null);
+  const [profileNotice, setProfileNotice] = useState("");
+  const [patientListResetToken, setPatientListResetToken] = useState(0);
   const [verificationEmail, setVerificationEmail] = useState("");
   const [verifyEmailBackTarget, setVerifyEmailBackTarget] =
     useState<VerifyEmailBackTarget>("sign-up");
   const [selectedPatientId, setSelectedPatientId] = useState<string>("");
   const [selectedSessionId, setSelectedSessionId] = useState<string>("");
+  // The last patient or note open in this app session, for the Continue card on
+  // Patients. Ids only, in memory only: names are looked up when the card shows.
+  const [resumeTarget, setResumeTarget] = useState<ResumeTarget | null>(null);
   const [copyForwardDraft, setCopyForwardDraft] = useState<null | {
     token: string;
     scaffold: CopyForwardScaffold;
   }>(null);
+  const startNoteFromLastVisit = (patientId: string, seed: LastVisitSeed) => {
+    clearVoiceDraftState();
+    setSelectedPatientId(patientId);
+    setSelectedSessionId("");
+    setCopyForwardDraft({
+      token: `copy-forward:${Date.now()}`,
+      scaffold: {
+        patientId,
+        sourceSessionId: seed.sessionId,
+        selectedSections: seed.plan ? ["priorPlan"] : [],
+        priorPlan: seed.plan || null,
+        priorAssessment: seed.assessment || null,
+        carryForwardContext: null,
+        sourceSessionDate: seed.sessionDate,
+      },
+    });
+    setSelectedTemplateKey(null);
+    setNoteEntryMode("review");
+    setNoteInitialSource("ai");
+    setNoteBackTarget("patient-profile");
+    setScreen("note");
+  };
   const [selectedTemplateKey, setSelectedTemplateKey] =
     useState<TemplateKey | null>(null);
   const [selectedVoiceJobId, setSelectedVoiceJobId] = useState<string>("");
@@ -203,13 +264,14 @@ function AppShell(): React.JSX.Element {
     transcriptText: string;
   }>(null);
   const [selectedAppointmentId, setSelectedAppointmentId] = useState<string>("");
+  // Set while the New appointment panel is showing the Change time editor.
+  const [changeTimeAppointmentId, setChangeTimeAppointmentId] = useState<string>("");
+  const [calendarFocusDate, setCalendarFocusDate] = useState<string | undefined>(undefined);
   const [newAppointmentBackTarget, setNewAppointmentBackTarget] =
     useState<ScreenKey>("calendar");
   const [appointmentDetailBackTarget, setAppointmentDetailBackTarget] =
     useState<ScreenKey>("calendar");
   const [noteBackTarget, setNoteBackTarget] = useState<ScreenKey>("patients");
-  const [priorSessionBackTarget, setPriorSessionBackTarget] =
-    useState<ScreenKey>("patient-profile");
   const [noteEntryMode, setNoteEntryMode] = useState<ComposerEntryMode>("capture");
   const [auditReturnEntryMode, setAuditReturnEntryMode] =
     useState<ComposerEntryMode>("review");
@@ -237,7 +299,8 @@ function AppShell(): React.JSX.Element {
     voiceCaptureBackTarget === "note" ? "Back to note" : "Back to session setup";
   const previousAuthStatus = useRef(status);
   const statusBar = (
-    <StatusBar style="dark" backgroundColor={meridian.color.background} />
+    // SDK 58 draws edge to edge: the bar is transparent over the app's own background.
+    <StatusBar style="dark" />
   );
   const retryClinicContext = useCallback(() => {
     void profileQuery.refetch();
@@ -247,10 +310,16 @@ function AppShell(): React.JSX.Element {
     setSelectedTranscriptText("");
     setSoapGenerationRequest(null);
   }, []);
+  const [auditFromPreview, setAuditFromPreview] = useState(false);
   const returnFromAudit = useCallback(() => {
+    if (auditFromPreview) {
+      setAuditFromPreview(false);
+      setScreen("read-only-preview");
+      return;
+    }
     setNoteEntryMode(auditReturnEntryMode);
     setScreen("note");
-  }, [auditReturnEntryMode, setScreen]);
+  }, [auditFromPreview, auditReturnEntryMode, setScreen]);
 
   const navigateTo = useCallback((key: MeridianDestinationKey) => {
     if (key === "calendar") {
@@ -263,8 +332,15 @@ function AppShell(): React.JSX.Element {
   }, []);
 
   useEffect(() => {
+    if (screen !== "patient-profile") setProfileNotice("");
+  }, [screen]);
+
+  useEffect(() => {
     if (status === "authenticated") {
       previousAuthStatus.current = status;
+      setSessionExpired(false);
+      setSignInNoticeText(null);
+      clearSignUpDraft();
       setScreen("patients");
       return;
     }
@@ -276,7 +352,8 @@ function AppShell(): React.JSX.Element {
 
     if (previousAuthStatus.current !== "unauthenticated") {
       queryClient.clear();
-      clearOfflinePhiData();
+      setSessionExpired(takeSessionExpired());
+      setSignInNoticeText(takeSignInNotice());
     }
     previousAuthStatus.current = status;
     setScreen("patients");
@@ -285,6 +362,7 @@ function AppShell(): React.JSX.Element {
     setVerifyEmailBackTarget("sign-up");
     setSelectedPatientId("");
     setSelectedSessionId("");
+    setResumeTarget(null);
     setCopyForwardDraft(null);
     setSelectedTemplateKey(null);
     setNoteInitialSource("ai");
@@ -295,9 +373,24 @@ function AppShell(): React.JSX.Element {
   }, [status]);
 
   useEffect(() => {
+    if (!selectedPatientId) return;
+    if (screen === "note") {
+      setResumeTarget({
+        patientId: selectedPatientId,
+        ...(selectedSessionId ? { sessionId: selectedSessionId } : {}),
+      });
+    } else if (screen === "patient-profile") {
+      setResumeTarget({ patientId: selectedPatientId });
+    }
+  }, [screen, selectedPatientId, selectedSessionId]);
+
+  useEffect(() => {
     if (status !== "authenticated") return;
 
     const backAction = () => {
+      if (runBackGuard()) {
+        return true;
+      }
       if (screen === "voice-capture") {
         if (clinicId) {
           return false;
@@ -313,6 +406,7 @@ function AppShell(): React.JSX.Element {
         return true;
       }
       if (screen === "new-appointment") {
+        setChangeTimeAppointmentId("");
         setScreen(newAppointmentBackTarget);
         return true;
       }
@@ -351,10 +445,6 @@ function AppShell(): React.JSX.Element {
         setScreen("start-session");
         return true;
       }
-      if (screen === "prior-session") {
-        setScreen(priorSessionBackTarget);
-        return true;
-      }
       if (screen === "audit") {
         returnFromAudit();
         return true;
@@ -372,7 +462,7 @@ function AppShell(): React.JSX.Element {
 
     const subscription = BackHandler.addEventListener("hardwareBackPress", backAction);
     return () => subscription.remove();
-  }, [status, screen, clinicId, exportShareSourceScreen, appointmentDetailBackTarget, newAppointmentBackTarget, noteBackTarget, priorSessionBackTarget, returnFromAudit, startSessionBackTarget, templateEditorBackTarget, voiceCaptureBackTarget]);
+  }, [status, screen, clinicId, exportShareSourceScreen, appointmentDetailBackTarget, newAppointmentBackTarget, noteBackTarget, returnFromAudit, startSessionBackTarget, templateEditorBackTarget, voiceCaptureBackTarget]);
 
   useEffect(() => {
     if (status !== "unauthenticated") return;
@@ -409,7 +499,11 @@ function AppShell(): React.JSX.Element {
     return (
       <>
         {statusBar}
-        <ScrollView contentContainerStyle={styles.authScreen} keyboardShouldPersistTaps="handled">
+        <ScrollView
+          style={styles.authRoot}
+          contentContainerStyle={[styles.authScreen, layout.isWide && styles.authScreenWide]}
+          keyboardShouldPersistTaps="handled"
+        >
           <View style={styles.brandBlock}>
             <Text style={styles.appTitle}>Physio Note Finisher</Text>
             <Text style={styles.appSubtitle}>Secure clinical documentation workspace.</Text>
@@ -432,6 +526,15 @@ function AppShell(): React.JSX.Element {
                   }
                 }}
                 onForgotPassword={() => setAuthScreen("forgot-password")}
+                {...(signInNoticeText
+                  ? { notice: signInNoticeText }
+                  : sessionExpired
+                  ? {
+                      notice: hasOfflineWork()
+                        ? "Your session ended. Sign in to continue. Your unsent notes are still on this phone."
+                        : "Your session ended. Sign in to continue.",
+                    }
+                  : {})}
               />
               <MeridianButton
                 label="Create Account"
@@ -463,7 +566,10 @@ function AppShell(): React.JSX.Element {
 
           {authScreen === "forgot-password" ? (
             <ForgotPasswordScreen
-              onSuccess={() => setAuthScreen("sign-in")}
+              onSuccess={() => {
+                setSignInNoticeText("Password changed. Sign in with your new password.");
+                setAuthScreen("sign-in");
+              }}
               onBack={() => setAuthScreen("sign-in")}
             />
           ) : null}
@@ -514,13 +620,24 @@ function AppShell(): React.JSX.Element {
      screen === "note" ||
      screen === "new-appointment" ||
      screen === "appointment-detail" ||
-     screen === "prior-session" ||
      screen === "audit" ||
      screen === "template-editor" ||
      screen === "settings-password" ||
      screen === "export-share" ||
      screen === "read-only-preview" ||
      screen === "new-patient";
+
+  // On a tablet the list stays on the left and the record opens beside it,
+  // so moving between patients (or visits) needs no Back.
+  const patientsGroupActive = screen === "patients" || screen === "patient-profile";
+  const patientsSplit = layout.isTwoPane && patientsGroupActive;
+  const calendarGroupActive =
+    screen === "calendar" || screen === "appointment-detail";
+  const calendarSplit =
+    layout.isTwoPane &&
+    (screen === "calendar" ||
+      (screen === "appointment-detail" && appointmentDetailBackTarget === "calendar"));
+  const column = layout.isWide;
 
   return (
     <>
@@ -530,12 +647,30 @@ function AppShell(): React.JSX.Element {
         currentDestination={currentDestination}
         onNavigate={navigateTo}
         showTopBar={false}
-        showBottomNav={!isTaskFocusedScreen}
+        showBottomNav={!isTaskFocusedScreen || calendarSplit}
+        navPlacement={layout.isWide ? "rail" : "bottom"}
       >
         <View style={styles.content}>
-        <ShellPanel active={screen === "calendar"} persist>
+        <AppSyncOverlay />
+        <View
+          style={[
+            styles.paneGroup,
+            calendarSplit && styles.paneRow,
+            !calendarGroupActive && styles.panelHidden,
+          ]}
+        >
+        <ShellPanel
+          active={screen === "calendar" || calendarSplit}
+          persist
+          column={column && !calendarSplit}
+          {...(calendarSplit ? { width: layout.listPaneWidth } : {})}
+        >
           <CalendarScreen
-            isActive={screen === "calendar"}
+            isActive={screen === "calendar" || calendarSplit}
+            focusDate={calendarFocusDate}
+            {...(calendarSplit && screen === "appointment-detail"
+              ? { selectedAppointmentId }
+              : {})}
             onOpenAppointment={(appointmentId) => {
               setSelectedAppointmentId(appointmentId);
               setAppointmentDetailBackTarget("calendar");
@@ -550,22 +685,32 @@ function AppShell(): React.JSX.Element {
           />
         </ShellPanel>
 
-        <ShellPanel active={screen === "new-appointment"}>
-          <NewAppointmentScreen
-            {...(selectedPatientId ? { prefillPatientId: selectedPatientId } : {})}
-            onBack={() => setScreen(newAppointmentBackTarget)}
-            onCreated={(appointmentId) => {
-              setSelectedAppointmentId(appointmentId);
-              setAppointmentDetailBackTarget(newAppointmentBackTarget);
-              setScreen("appointment-detail");
-            }}
+        {calendarSplit && screen === "calendar" ? (
+          <DetailPlaceholder
+            title="Select a visit"
+            message="Choose a visit on the left to see its details here."
+            testID="calendar-detail-empty-state"
           />
-        </ShellPanel>
-
-        <ShellPanel active={screen === "appointment-detail"}>
+        ) : null}
+        <ShellPanel active={screen === "appointment-detail"} column={column && !calendarSplit}>
           <AppointmentDetailScreen
             appointmentId={selectedAppointmentId}
-            onBack={() => setScreen(appointmentDetailBackTarget)}
+            {...(calendarSplit ? {} : { onBack: () => setScreen(appointmentDetailBackTarget) })}
+            onChangeTime={(appointmentId) => {
+              setChangeTimeAppointmentId(appointmentId);
+              setNewAppointmentBackTarget("appointment-detail");
+              setScreen("new-appointment");
+            }}
+            onResumeDraft={(patientId, sessionId) => {
+              clearVoiceDraftState();
+              setSelectedPatientId(patientId);
+              setSelectedSessionId(sessionId);
+              setSelectedTemplateKey(null);
+              setNoteEntryMode("review");
+              setNoteInitialSource("ai");
+              setNoteBackTarget("appointment-detail");
+              setScreen("note");
+            }}
             onStartSession={(patientId, sessionId) => {
               clearVoiceDraftState();
               setSelectedPatientId(patientId);
@@ -579,13 +724,70 @@ function AppShell(): React.JSX.Element {
           />
         </ShellPanel>
 
-        <ShellPanel active={screen === "patients"} persist>
+        </View>
+
+        <ShellPanel active={screen === "new-appointment"} column={column}>
+          {changeTimeAppointmentId ? (
+            <ChangeTimeScreen
+              appointmentId={changeTimeAppointmentId}
+              onBack={() => {
+                setChangeTimeAppointmentId("");
+                setScreen("appointment-detail");
+              }}
+              onSaved={(scheduledAt) => {
+                setCalendarFocusDate(scheduledAt);
+                setChangeTimeAppointmentId("");
+                setScreen("appointment-detail");
+              }}
+            />
+          ) : (
+            <NewAppointmentScreen
+              {...(selectedPatientId ? { prefillPatientId: selectedPatientId } : {})}
+              onBack={() => setScreen(newAppointmentBackTarget)}
+              onCreated={(appointmentId, scheduledAt) => {
+                setCalendarFocusDate(scheduledAt);
+                setSelectedAppointmentId(appointmentId);
+                setAppointmentDetailBackTarget(newAppointmentBackTarget);
+                setScreen("appointment-detail");
+              }}
+            />
+          )}
+        </ShellPanel>
+
+        <View
+          style={[
+            styles.paneGroup,
+            patientsSplit && styles.paneRow,
+            !patientsGroupActive && styles.panelHidden,
+          ]}
+        >
+        <ShellPanel
+          active={screen === "patients" || patientsSplit}
+          persist
+          column={column && !patientsSplit}
+          {...(patientsSplit ? { width: layout.listPaneWidth } : {})}
+        >
           <PatientListScreen
-            isActive={screen === "patients"}
+            resetToken={patientListResetToken}
+            {...(!patientsSplit && resumeTarget ? { resume: resumeTarget } : {})}
+            isActive={screen === "patients" || patientsSplit}
+            {...(patientsSplit && screen === "patient-profile"
+              ? { selectedPatientId }
+              : {})}
             onAddPatient={() => {
               setSelectedSessionId("");
               setSelectedTemplateKey(null);
               setScreen("new-patient");
+            }}
+            onOpenWaitingNote={(patientId, sessionId) => {
+              clearVoiceDraftState();
+              setSelectedPatientId(patientId);
+              setSelectedSessionId(sessionId ?? "");
+              setSelectedTemplateKey(null);
+              setNoteEntryMode("review");
+              setNoteInitialSource(sessionId ? "ai" : "manual");
+              setNoteBackTarget("patients");
+              setScreen("note");
             }}
             onOpenPatient={(patientId) => {
               setSelectedPatientId(patientId);
@@ -596,23 +798,24 @@ function AppShell(): React.JSX.Element {
           />
         </ShellPanel>
 
-        <ShellPanel active={screen === "new-patient"}>
-          <CreatePatientScreen
-            onBack={() => setScreen("patients")}
-            onCreated={(patientId) => {
-              setSelectedPatientId(patientId);
-              setSelectedSessionId("");
-              setSelectedTemplateKey(null);
-              setScreen("patient-profile");
-            }}
+        {patientsSplit && screen === "patients" ? (
+          <DetailPlaceholder
+            title="Select a patient"
+            message="Choose a patient on the left to see their profile here."
+            testID="patients-detail-empty-state"
           />
-        </ShellPanel>
-
-        <ShellPanel active={screen === "patient-profile"}>
+        ) : null}
+        <ShellPanel active={screen === "patient-profile"} column={column && !patientsSplit}>
           <PatientProfileScreen
             patientId={selectedPatientId}
             clinicId={clinicId}
-            onBack={() => setScreen("patients")}
+            notice={profileNotice}
+            {...(patientsSplit ? {} : { onBack: () => setScreen("patients") })}
+            onDeleted={() => {
+              setPatientListResetToken((token) => token + 1);
+              setResumeTarget(null);
+              setScreen("patients");
+            }}
             onStartNewSession={(patientId) => {
               clearVoiceDraftState();
               setSelectedPatientId(patientId);
@@ -647,10 +850,35 @@ function AppShell(): React.JSX.Element {
           />
         </ShellPanel>
 
-        <ShellPanel active={screen === "start-session"}>
+        </View>
+
+        <ShellPanel active={screen === "new-patient"} column={column}>
+          <CreatePatientScreen
+            onBack={() => setScreen("patients")}
+            onCreated={(patientId) => {
+              setSelectedPatientId(patientId);
+              setSelectedSessionId("");
+              setSelectedTemplateKey(null);
+              setScreen("patient-profile");
+            }}
+          />
+        </ShellPanel>
+
+        <ShellPanel active={screen === "start-session"} column={column}>
           <StartSessionScreen
             patientId={selectedPatientId}
             onBack={() => setScreen(startSessionBackTarget)}
+            onResumeDraft={(patientId, sessionId) => {
+              clearVoiceDraftState();
+              setSelectedPatientId(patientId);
+              setSelectedSessionId(sessionId);
+              setSelectedTemplateKey(null);
+              setNoteEntryMode("review");
+              setNoteInitialSource("ai");
+              setNoteBackTarget("patient-profile");
+              setScreen("note");
+            }}
+            onStartFromLastVisit={startNoteFromLastVisit}
             onStartBlank={(patientId) => {
               clearVoiceDraftState();
               setSelectedPatientId(patientId);
@@ -664,7 +892,7 @@ function AppShell(): React.JSX.Element {
               clearVoiceDraftState();
               setSelectedPatientId(patientId);
               setSelectedTemplateKey(null);
-              setNoteEntryMode("capture");
+              setNoteEntryMode("review");
               setNoteInitialSource("manual");
               setNoteBackTarget("start-session");
               setScreen("note");
@@ -686,7 +914,7 @@ function AppShell(): React.JSX.Element {
           />
         </ShellPanel>
 
-        <ShellPanel active={screen === "template-library"}>
+        <ShellPanel active={screen === "template-library"} column={column}>
           <TemplateLibraryScreen
             patientId={selectedPatientId}
             onBack={() => setScreen("start-session")}
@@ -721,14 +949,14 @@ function AppShell(): React.JSX.Element {
           />
         </ShellPanel>
 
-        <ShellPanel active={screen === "template-editor"}>
+        <ShellPanel active={screen === "template-editor"} column={column}>
           <TemplateEditorScreen
             templateId={selectedTemplateId || undefined}
             onBack={() => setScreen(templateEditorBackTarget)}
           />
         </ShellPanel>
 
-        <ShellPanel active={screen === "voice-capture"}>
+        <ShellPanel active={screen === "voice-capture"} column={column}>
           {clinicId ? (
             <VoiceCaptureScreen
               clinicId={clinicId}
@@ -751,12 +979,15 @@ function AppShell(): React.JSX.Element {
           )}
         </ShellPanel>
 
-        <ShellPanel active={screen === "transcript-review"}>
+        <ShellPanel active={screen === "transcript-review"} column={column}>
           {clinicId ? (
             <TranscriptReviewScreen
               clinicId={clinicId}
               jobId={selectedVoiceJobId}
-              onBack={() => setScreen("voice-capture")}
+              onBack={() => {
+                setProfileNotice("Your recap is saved as a draft.");
+                setScreen("patient-profile");
+              }}
               onGenerateSoap={(transcriptText) => {
                 setSelectedTranscriptText(transcriptText);
                 setSoapGenerationRequest({
@@ -765,7 +996,7 @@ function AppShell(): React.JSX.Element {
                 });
                 // After the voice workflow opens the note, Back should leave the
                 // review flow rather than bounce back into the review screen.
-                setNoteBackTarget("voice-capture");
+                setNoteBackTarget("patient-profile");
                 setNoteEntryMode("capture");
                 setNoteInitialSource("ai");
                 setScreen("note");
@@ -794,28 +1025,7 @@ function AppShell(): React.JSX.Element {
           )}
         </ShellPanel>
 
-        <ShellPanel active={screen === "prior-session"}>
-          <PriorSessionScreen
-            patientId={selectedPatientId}
-            sessionId={selectedSessionId}
-            onBack={() => setScreen(priorSessionBackTarget)}
-            onScaffoldReady={(scaffold) => {
-              clearVoiceDraftState();
-              setSelectedSessionId("");
-              setCopyForwardDraft({
-                token: `copy-forward:${Date.now()}`,
-                scaffold,
-              });
-              setSelectedTemplateKey(null);
-              setNoteEntryMode("review");
-              setNoteInitialSource("ai");
-              setNoteBackTarget("patient-profile");
-              setScreen("note");
-            }}
-          />
-        </ShellPanel>
-
-        <ShellPanel active={screen === "note"}>
+        <ShellPanel active={screen === "note"} column={column}>
           <ManualSoapComposerScreen
             initialPatientId={selectedPatientId}
             initialSessionId={selectedSessionId}
@@ -864,22 +1074,23 @@ function AppShell(): React.JSX.Element {
           />
         </ShellPanel>
 
-        <ShellPanel active={screen === "audit"}>
+        <ShellPanel active={screen === "audit"} column={column}>
           <AuditHistoryScreen
             sessionId={selectedSessionId}
             onBack={returnFromAudit}
           />
         </ShellPanel>
 
-        <ShellPanel active={screen === "read-only-preview"}>
+        <ShellPanel active={screen === "read-only-preview"} column={column}>
           <ReadOnlyNotePreviewScreen
             patientId={selectedPatientId}
             sessionId={selectedSessionId}
             onBack={() => setScreen("patient-profile")}
-            onCreateNewDraftFromSession={() => {
-              clearVoiceDraftState();
-              setPriorSessionBackTarget("read-only-preview");
-              setScreen("prior-session");
+            onCreateNewDraftFromSession={(seed) => startNoteFromLastVisit(selectedPatientId, seed)}
+            onViewHistory={(sessionId) => {
+              setSelectedSessionId(sessionId);
+              setAuditFromPreview(true);
+              setScreen("audit");
             }}
             onOpenExportShare={(input) => {
               setSelectedPatientId(input.patientId);
@@ -894,7 +1105,7 @@ function AppShell(): React.JSX.Element {
           />
         </ShellPanel>
 
-        <ShellPanel active={screen === "export-share"}>
+        <ShellPanel active={screen === "export-share"} column={column}>
           {clinicId ? (
             <ExportShareScreen
               patientId={selectedPatientId}
@@ -924,16 +1135,15 @@ function AppShell(): React.JSX.Element {
           )}
         </ShellPanel>
 
-        <ShellPanel active={screen === "settings"}>
+        <ShellPanel active={screen === "settings"} column={column}>
           <ClinicalSettingsScreen
             onOpenPasswordChange={() => setScreen("settings-password")}
           />
         </ShellPanel>
 
-        <ShellPanel active={screen === "settings-password"}>
+        <ShellPanel active={screen === "settings-password"} column={column}>
           <PasswordChangeScreen onBack={() => setScreen("settings")} />
         </ShellPanel>
-        <AppSyncOverlay />
         </View>
       </MeridianProtectedShell>
     </>
@@ -1004,11 +1214,23 @@ const styles = StyleSheet.create({
     gap: 10,
     marginTop: 8,
   },
+  authRoot: {
+    flex: 1,
+    backgroundColor: meridian.color.background,
+  },
   authScreen: {
     flexGrow: 1,
     padding: 20,
     gap: 16,
     backgroundColor: meridian.color.background,
+  },
+  authScreenWide: {
+    width: "100%",
+    maxWidth: 520,
+    alignSelf: "center",
+    // Top-aligned, not centred: in landscape the keyboard covers the lower
+    // half and the password field must stay above it.
+    paddingTop: 48,
   },
   authCardStack: {
     gap: 8,
@@ -1033,6 +1255,28 @@ const styles = StyleSheet.create({
   },
   panel: {
     flex: 1,
+  },
+  paneGroup: {
+    flex: 1,
+  },
+  paneRow: {
+    flexDirection: "row",
+  },
+  listPane: {
+    flex: 0,
+    borderRightColor: meridian.color.border,
+    borderRightWidth: 1,
+  },
+  readingColumn: {
+    flex: 1,
+    width: "100%",
+    maxWidth: READING_MAX_WIDTH,
+    alignSelf: "center",
+  },
+  detailPlaceholder: {
+    flex: 1,
+    justifyContent: "center",
+    padding: meridian.spacing.lg,
   },
   panelHidden: {
     display: "none",

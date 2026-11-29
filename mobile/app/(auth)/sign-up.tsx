@@ -1,6 +1,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Eye, EyeOff } from "lucide-react-native";
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 import {
   ActivityIndicator,
@@ -15,12 +15,18 @@ import {
 } from "react-native";
 import { z } from "zod";
 
-import { CLINICIAN_DATA_HANDLING_ACKNOWLEDGEMENT_VERSION } from "../../../shared/contracts/auth";
+import {
+  CLINICIAN_DATA_HANDLING_ACKNOWLEDGEMENT_VERSION,
+  PASSWORD_RULES_HINT,
+  passwordProblem,
+} from "../../../shared/contracts/auth";
+import { getSignUpDraft, rememberSignUpDraft } from "../../features/auth/signUpDraft";
 import { useSignup } from "../../features/auth/api/useSignup";
 import {
   MeridianButton,
   MeridianCard,
   MeridianInput,
+  type MeridianInputRef,
 } from "../../features/ui/meridian/primitives";
 import { meridian } from "../../features/ui/meridian/tokens";
 import { typography } from "../../features/ui/meridian/typography";
@@ -30,7 +36,10 @@ const signupSchema = z.object({
   firstName: z.string().trim().min(1, "First name is required").max(80),
   lastName: z.string().trim().min(1, "Last name is required").max(80),
   email: z.string().trim().email("Enter a valid email address"),
-  password: z.string().min(8, "Password must have at least 8 characters").max(128),
+  password: z.string().superRefine((value, ctx) => {
+    const problem = passwordProblem(value);
+    if (problem) ctx.addIssue({ code: z.ZodIssueCode.custom, message: problem });
+  }),
   dataHandlingAcknowledged: z
     .boolean()
     .refine((value) => value, "Please acknowledge authorized clinical documentation use"),
@@ -50,23 +59,29 @@ export function SignUpScreen({
   const signup = useSignup();
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [passwordVisible, setPasswordVisible] = useState(false);
+  const lastNameRef = useRef<MeridianInputRef>(null);
+  const emailRef = useRef<MeridianInputRef>(null);
+  const passwordRef = useRef<MeridianInputRef>(null);
+  const savedDraft = getSignUpDraft();
 
   const {
     control,
     handleSubmit,
+    watch,
     formState: { isValid },
   } = useForm<SignUpFormValues>({
     resolver: zodResolver(signupSchema),
     mode: "onChange",
     reValidateMode: "onChange",
     defaultValues: {
-      firstName: "",
-      lastName: "",
-      email: "",
+      firstName: savedDraft?.firstName ?? "",
+      lastName: savedDraft?.lastName ?? "",
+      email: savedDraft?.email ?? "",
       password: "",
       dataHandlingAcknowledged: false,
     },
   });
+  const enteredEmail = watch("email").trim();
 
   const submit = handleSubmit(async (values) => {
     setErrorMessage(null);
@@ -78,6 +93,11 @@ export function SignUpScreen({
         lastName: values.lastName.trim(),
         email: values.email.trim(),
         acknowledgementVersion: CLINICIAN_DATA_HANDLING_ACKNOWLEDGEMENT_VERSION,
+      });
+      rememberSignUpDraft({
+        firstName: values.firstName.trim(),
+        lastName: values.lastName.trim(),
+        email: values.email.trim(),
       });
       onOtpRequired(result.user.email);
     } catch (error) {
@@ -104,7 +124,15 @@ export function SignUpScreen({
 
           {errorMessage ? (
             <View style={styles.errorContainer}>
-              <Text style={styles.errorText}>{errorMessage}</Text>
+              <Text style={styles.errorText} accessibilityLiveRegion="polite">{errorMessage}</Text>
+              {errorMessage === "Email already registered" && enteredEmail ? (
+                <MeridianButton
+                  label="Enter your code"
+                  variant="ghost"
+                  onPress={() => onOtpRequired(enteredEmail)}
+                  testID="signup-enter-code-button"
+                />
+              ) : null}
             </View>
           ) : null}
 
@@ -115,6 +143,8 @@ export function SignUpScreen({
             placeholder="Ada"
             editable={!isSubmitting}
             autoCapitalize="words"
+            returnKeyType="next"
+            onSubmitEditing={() => lastNameRef.current?.focus()}
             testID="signup-firstname-input"
           />
           <FormField
@@ -124,6 +154,9 @@ export function SignUpScreen({
             placeholder="Lovelace"
             editable={!isSubmitting}
             autoCapitalize="words"
+            inputRef={lastNameRef}
+            returnKeyType="next"
+            onSubmitEditing={() => emailRef.current?.focus()}
             testID="signup-lastname-input"
           />
 
@@ -145,6 +178,10 @@ export function SignUpScreen({
                       placeholder="name@clinic.com"
                       keyboardType="email-address"
                       autoCapitalize="none"
+                      ref={emailRef}
+                      submitBehavior="submit"
+                      returnKeyType="next"
+                      onSubmitEditing={() => passwordRef.current?.focus()}
                       onBlur={onBlur}
                       onChangeText={onChange}
                       value={value}
@@ -206,6 +243,10 @@ export function SignUpScreen({
                       autoCorrect={false}
                       secureTextEntry={!passwordVisible}
                       placeholder="Create a password"
+                      ref={passwordRef}
+                      submitBehavior="submit"
+                      returnKeyType="done"
+                      onSubmitEditing={() => void submit()}
                       onBlur={onBlur}
                       onChangeText={onChange}
                       value={value}
@@ -228,25 +269,14 @@ export function SignUpScreen({
                   </View>
                   {fieldState.error ? (
                     <Text style={styles.validationError}>{fieldState.error.message}</Text>
-                  ) : null}
+                  ) : (
+                    <Text style={styles.validationHint} testID="signup-password-rules">
+                      {PASSWORD_RULES_HINT}
+                    </Text>
+                  )}
                 </View>
               )}
             />
-          </View>
-
-          <View style={styles.buttonContainer}>
-            <MeridianButton
-              label={isSubmitting ? "Creating..." : "Create Account"}
-              variant="primary"
-              onPress={submit}
-              disabled={isSubmitting || !isValid}
-              testID="signup-submit-button"
-            />
-            {isSubmitting ? (
-              <View style={styles.spinnerOverlay}>
-                <ActivityIndicator color={meridian.color.surface} />
-              </View>
-            ) : null}
           </View>
 
           <View style={styles.loginFooter}>
@@ -262,6 +292,22 @@ export function SignUpScreen({
           </View>
         </MeridianCard>
       </ScrollView>
+      <View style={styles.footer}>
+        <View style={styles.buttonContainer}>
+          <MeridianButton
+            label={isSubmitting ? "Creating..." : "Create Account"}
+            variant="primary"
+            onPress={submit}
+            disabled={isSubmitting || !isValid}
+            testID="signup-submit-button"
+          />
+          {isSubmitting ? (
+            <View style={styles.spinnerOverlay}>
+              <ActivityIndicator color={meridian.color.surface} />
+            </View>
+          ) : null}
+        </View>
+      </View>
     </KeyboardAvoidingView>
   );
 }
@@ -275,6 +321,9 @@ type FormFieldProps = {
   keyboardType?: KeyboardTypeOptions;
   autoCapitalize?: "none" | "sentences" | "words" | "characters";
   showValidationMessage?: boolean;
+  inputRef?: React.RefObject<MeridianInputRef | null> | undefined;
+  returnKeyType?: "next" | "done" | undefined;
+  onSubmitEditing?: (() => void) | undefined;
   testID?: string;
 };
 
@@ -287,6 +336,9 @@ function FormField({
   keyboardType,
   autoCapitalize,
   showValidationMessage = true,
+  inputRef,
+  returnKeyType,
+  onSubmitEditing,
   testID,
 }: FormFieldProps): React.JSX.Element {
   return (
@@ -302,6 +354,10 @@ function FormField({
               placeholder={placeholder}
               keyboardType={keyboardType}
               autoCapitalize={autoCapitalize}
+              ref={inputRef}
+              returnKeyType={returnKeyType}
+              submitBehavior="submit"
+              onSubmitEditing={onSubmitEditing}
               onBlur={onBlur}
               onChangeText={onChange}
               value={value}
@@ -323,6 +379,11 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   scrollContent: {
+    paddingBottom: meridian.spacing.xl,
+  },
+  // Outside the ScrollView so the main button stays above the keyboard.
+  footer: {
+    paddingTop: meridian.spacing.sm,
     paddingBottom: meridian.spacing.xl,
   },
   header: {
@@ -349,6 +410,11 @@ const styles = StyleSheet.create({
     borderColor: meridian.color.destructive,
     backgroundColor: meridian.color.errorSurface,
   },
+  validationHint: {
+    ...typography.label,
+    color: meridian.color.textSubtle,
+    marginTop: meridian.spacing.xs,
+  },
   validationError: {
     ...typography.label,
     color: meridian.color.destructive,
@@ -372,7 +438,7 @@ const styles = StyleSheet.create({
     position: "relative",
   },
   spinnerOverlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -394,7 +460,12 @@ const styles = StyleSheet.create({
     paddingVertical: meridian.spacing.sm,
   },
   eyeButton: {
-    padding: meridian.spacing.xs,
+    // Full row height and 48 wide: the icon alone was a 28dp target.
+    alignSelf: "stretch",
+    minWidth: meridian.touchTarget.hit,
+    marginRight: -meridian.spacing.md,
+    alignItems: "center",
+    justifyContent: "center",
   },
   acknowledgementGroup: {
     marginBottom: meridian.spacing.lg,
@@ -440,6 +511,7 @@ const styles = StyleSheet.create({
   },
   loginFooterLink: {
     ...typography.label,
+    paddingVertical: 15,
     color: meridian.color.primary,
   },
 });

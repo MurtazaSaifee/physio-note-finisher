@@ -1,4 +1,4 @@
-import { google } from "googleapis";
+import { google } from "./googleSdk.js";
 
 import { prisma } from "../../data/prismaClient.js";
 import { decryptToken } from "./tokenCipher.js";

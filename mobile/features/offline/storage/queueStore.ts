@@ -7,6 +7,8 @@ import type { SoapSections } from "../../../../shared/contracts/notes";
 const QUEUE_KEY = "physio.offline.queue";
 const DEAD_LETTER_QUEUE_KEY = "physio.offline.deadLetterQueue";
 const DRAFT_INDEX_KEY = "physio.offline.draftIndex";
+const OWNER_KEY = "physio.offline.owner";
+const PATIENT_LIST_KEY = "physio.offline.patientList";
 const DRAFT_KEY_PREFIX = "physio.offline.draft.";
 const MAX_QUEUE_SIZE = 500;
 const MAX_DEAD_LETTER_QUEUE_SIZE = 100;
@@ -385,7 +387,22 @@ export function clearOfflinePhiData(): void {
   deleteStoredString(QUEUE_KEY);
   deleteStoredString(DEAD_LETTER_QUEUE_KEY);
   deleteStoredString(DRAFT_INDEX_KEY);
+  deleteStoredString(OWNER_KEY);
+  deleteStoredString(PATIENT_LIST_KEY);
   notifyQueueChanged();
+}
+
+/** Who the unsent notes on this phone belong to (the signed-in email). */
+export function getOfflineOwner(): string | null {
+  return readStoredString(OWNER_KEY);
+}
+
+export function setOfflineOwner(owner: string): void {
+  writeStoredString(OWNER_KEY, owner);
+}
+
+export function hasOfflineWork(): boolean {
+  return getQueuedChanges().length > 0 || readDraftIndex().length > 0;
 }
 
 export function saveDraft(sessionId: string, sections: SoapSections): boolean {
@@ -433,4 +450,35 @@ export function clearDraft(sessionId: string): void {
   const key = `${DRAFT_KEY_PREFIX}${sessionId}`;
   deleteStoredString(key);
   removeDraftKey(key);
+}
+
+/** The least the Patients screen needs to open a saved patient with no connection. */
+export type SavedPatient = {
+  id: string;
+  fullName: string;
+  dateOfBirth: string | null;
+  lastVisitDate: string | null;
+};
+
+export function saveSavedPatients(
+  patients: ReadonlyArray<SavedPatient>,
+): void {
+  const minimal = patients.map(({ id, fullName, dateOfBirth, lastVisitDate }) => ({
+    id,
+    fullName,
+    dateOfBirth,
+    lastVisitDate,
+  }));
+  writeStoredString(PATIENT_LIST_KEY, JSON.stringify(minimal));
+}
+
+export function getSavedPatients(): SavedPatient[] {
+  const raw = readStoredString(PATIENT_LIST_KEY);
+  if (!raw) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as SavedPatient[]) : [];
+  } catch {
+    return [];
+  }
 }

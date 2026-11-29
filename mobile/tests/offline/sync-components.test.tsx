@@ -6,13 +6,13 @@ vi.mock("react-native", () => ({
   View: "View",
   Text: "Text",
   ActivityIndicator: "ActivityIndicator",
+  Pressable: "Pressable",
   StyleSheet: {
     create: (styles: Record<string, unknown>) => styles,
   },
 }));
 
 import { SyncOverlay } from "../../features/offline/components/SyncOverlay";
-import { PendingSyncPill } from "../../features/offline/components/PendingSyncPill";
 
 vi.mock("../../features/ui/meridian/tokens", () => ({
   meridian: {
@@ -61,7 +61,7 @@ describe("SyncOverlay", () => {
     expect(json).toBeNull();
   });
 
-  it("renders blocking overlay with progress text when syncing", async () => {
+  it("renders a thin non-blocking bar with progress text when syncing", async () => {
     let renderer: TestRenderer.ReactTestRenderer | undefined;
     await act(async () => {
       renderer = TestRenderer.create(
@@ -73,8 +73,39 @@ describe("SyncOverlay", () => {
     });
 
     const text = collectText(renderer?.toJSON() ?? null);
-    expect(text).toContain("Syncing");
-    expect(text).toContain("1 of 2");
+    expect(text).toContain("Sending 2 changes");
+    expect(renderer?.root.findByProps({ testID: "sync-status-bar" }).props.accessibilityLiveRegion).toBe("polite");
+  });
+
+  it("says changes are saved on the phone while offline, and offers Try now when online but waiting", async () => {
+    let offline: TestRenderer.ReactTestRenderer | undefined;
+    await act(async () => {
+      offline = TestRenderer.create(
+        React.createElement(SyncOverlay, { syncState: { status: "idle", pendingCount: 1 }, isOnline: false }),
+      );
+    });
+    expect(collectText(offline?.toJSON() ?? null)).toContain("1 change saved on this phone. Will send when you are back online.");
+    expect(offline?.root.findAllByProps({ testID: "sync-bar-retry-button" })).toHaveLength(0);
+
+    const onRetry = vi.fn();
+    let waiting: TestRenderer.ReactTestRenderer | undefined;
+    await act(async () => {
+      waiting = TestRenderer.create(
+        React.createElement(SyncOverlay, { syncState: { status: "failed", pendingCount: 2 }, isOnline: true, onRetry }),
+      );
+    });
+    await act(async () => waiting?.root.findByProps({ testID: "sync-bar-retry-button" }).props.onPress());
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it("confirms what was sent once the queue is empty", async () => {
+    let renderer: TestRenderer.ReactTestRenderer | undefined;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        React.createElement(SyncOverlay, { syncState: { status: "idle", pendingCount: 0 }, sentCount: 1 }),
+      );
+    });
+    expect(collectText(renderer?.toJSON() ?? null)).toContain("1 change sent");
   });
 
   it("shows safe recovery guidance when sync fails without exposing the raw error", async () => {
@@ -93,53 +124,7 @@ describe("SyncOverlay", () => {
     });
 
     const text = collectText(renderer?.toJSON() ?? null);
-    expect(text).toContain("We couldn't sync these changes.");
-    expect(text).toContain("They are still saved on this device.");
+    expect(text).toContain("Waiting to send. 1 change saved on this phone.");
     expect(text).not.toContain("Network unreachable");
-  });
-});
-
-describe("PendingSyncPill", () => {
-  afterEach(() => {
-    vi.clearAllMocks();
-  });
-
-  it("renders nothing when status is synced", async () => {
-    let renderer: TestRenderer.ReactTestRenderer | undefined;
-    await act(async () => {
-      renderer = TestRenderer.create(
-        React.createElement(PendingSyncPill, { syncStatus: "synced" }),
-      );
-      await Promise.resolve();
-    });
-
-    const json = renderer?.toJSON();
-    expect(json).toBeNull();
-  });
-
-  it("renders amber pending sync pill when status is pending", async () => {
-    let renderer: TestRenderer.ReactTestRenderer | undefined;
-    await act(async () => {
-      renderer = TestRenderer.create(
-        React.createElement(PendingSyncPill, { syncStatus: "pending" }),
-      );
-      await Promise.resolve();
-    });
-
-    const text = collectText(renderer?.toJSON() ?? null);
-    expect(text).toContain("Pending sync");
-  });
-
-  it("renders a clear recovery state when sync needs attention", async () => {
-    let renderer: TestRenderer.ReactTestRenderer | undefined;
-    await act(async () => {
-      renderer = TestRenderer.create(
-        React.createElement(PendingSyncPill, { syncStatus: "failed" }),
-      );
-      await Promise.resolve();
-    });
-
-    const text = collectText(renderer?.toJSON() ?? null);
-    expect(text).toContain("Sync needs attention");
   });
 });

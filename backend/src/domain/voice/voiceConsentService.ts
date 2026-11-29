@@ -40,6 +40,22 @@ export async function assertPatientAiConsent(params: {
   }
 }
 
+export async function hasPatientAiConsent(params: {
+  clinicId: string;
+  patientId: string;
+}): Promise<boolean> {
+  const consent = await prisma.patientConsent.findFirst({
+    where: {
+      clinicId: params.clinicId,
+      patientId: params.patientId,
+      type: "recording_ai_processing",
+      status: "active",
+    },
+    select: { id: true },
+  });
+  return Boolean(consent);
+}
+
 export async function recordPatientAiConsent(params: {
   clinicId: string;
   patientId: string;

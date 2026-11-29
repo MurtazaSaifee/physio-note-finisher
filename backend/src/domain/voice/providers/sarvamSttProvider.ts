@@ -19,7 +19,7 @@ const SARVAM_STT_JOB_URL = `${SARVAM_STT_BASE}/speech-to-text/job/v1`;
 const SARVAM_STT_UPLOAD_URL = `${SARVAM_STT_BASE}/speech-to-text/job/v1/upload-files`;
 const SARVAM_STT_DOWNLOAD_URL = `${SARVAM_STT_BASE}/speech-to-text/job/v1/download-files`;
 
-const SARVAM_STT_MODEL = "saaras:v3";
+const SARVAM_STT_MODEL = "saaras:v4";
 const DEFAULT_MODE: SttMode = "codemix";
 const DEFAULT_LANGUAGE: SttLanguageCode = "unknown";
 const DEFAULT_FILE_NAME = "audio.m4a";
@@ -105,8 +105,17 @@ function isFailedJobState(state: string | undefined): boolean {
   return normalized === "failed" || normalized === "cancelled" || normalized === "error";
 }
 
+// Sarvam's synchronous endpoint rejects audio longer than 30 seconds (HTTP
+// 400). The duration comes from the client, rounded down and measured by the
+// recorder's timer, so a "30 s" recap can really be 30.9 s or more. Anything
+// from 25 s goes to the batch API, which has no length limit.
+const SYNC_API_MAX_REPORTED_SECONDS = 25;
+
 function shouldUseBatchApi(options: SttTranscribeOptions): boolean {
-  return options.enableDiarization === true || (options.audioDurationSeconds ?? 0) > 30;
+  return (
+    options.enableDiarization === true ||
+    (options.audioDurationSeconds ?? 0) >= SYNC_API_MAX_REPORTED_SECONDS
+  );
 }
 
 function extractOutputFileNames(statusResult: SarvamSttJobStatusResponse): string[] {

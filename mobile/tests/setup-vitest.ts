@@ -19,6 +19,9 @@ vi.mock("expo", () => ({
       expoConfig: null,
     },
   },
+  // SDK 58 modules (expo-status-bar, for one) look up their native side
+  // through this; in tests there is none.
+  requireOptionalNativeModule: () => null,
 }));
 
 vi.mock("expo-constants", () => ({

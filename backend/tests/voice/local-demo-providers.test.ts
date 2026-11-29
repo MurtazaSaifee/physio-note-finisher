@@ -61,6 +61,9 @@ describe("zero-key local demo mode", () => {
       transcript: transcript.transcript,
     } as never);
     expect(soap.objective).toContain("Knee flexion 120°");
+    // Like the real AI draft, the exam checklist has blanks the clinician
+    // must fill in or delete before the note can be finalized.
+    expect(soap.objective.match(/___/g)).toHaveLength(2);
 
     const summary = await providers.patientSummaryProvider!.generatePatientSummary({
       validatedSoap: soap,

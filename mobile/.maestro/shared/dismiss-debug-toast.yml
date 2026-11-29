@@ -1,0 +1,10 @@
+appId: ${APP_ID}
+---
+# Debug builds show a React Native warning toast over the bottom of the screen.
+# It would cover the fixed action bar, so close it when it is there.
+- runFlow:
+    when:
+      visible: Open debugger to view warnings.
+    commands:
+      - tapOn:
+          point: 92%,92%

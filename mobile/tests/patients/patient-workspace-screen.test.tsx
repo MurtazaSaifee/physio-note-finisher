@@ -91,6 +91,7 @@ vi.mock("../../features/patients/hooks/usePatients.js", () => ({
   })),
   useUpdatePatient: vi.fn(() => hookState.updateMutation),
   useArchivePatient: vi.fn(() => hookState.archiveMutation),
+  useErasePatient: vi.fn(() => ({ isPending: false, mutateAsync: vi.fn() })),
 }));
 
 vi.mock("../../features/exports/hooks/useExportRecords.js", () => ({
@@ -145,7 +146,7 @@ describe("patient workspace screens", () => {
     expect(renderer.root.findByProps({ testID: "patient-list-add-patient-button" }).props.accessibilityLabel).toBe("Add patient");
     expect(text).toContain("Unfinished notes");
     expect(text).toContain("Ada Lovelace");
-    expect(text).toContain("Born Jan 23, 1990");
+    expect(text).toContain("Born 23 Jan 1990");
     expect(text).not.toContain("Pain");
     expect(text).not.toContain("Compliance");
   });
@@ -162,9 +163,8 @@ describe("patient workspace screens", () => {
     );
     const text = collectText(renderer.toJSON());
 
-    expect(text).toContain("No upcoming visit");
     expect(text).toContain("Start documentation");
-    expect(text).toContain("View history");
+    expect(text).toContain("Jump to notes");
     expect(text).toContain("Schedule a visit");
     expect(text).toContain("Edit patient");
     expect(text).not.toContain("Save changes");

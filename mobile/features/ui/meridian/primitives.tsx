@@ -85,8 +85,12 @@ export function MeridianCard({
 }
 
 // --- MeridianInput ---
+export type MeridianInputRef = React.ComponentRef<typeof TextInput>;
+
 export interface MeridianInputProps extends TextInputProps {
   // Inherits value, onChangeText, editable, multiline, etc.
+  /** Lets a form move focus to this field (React 19 passes ref as a prop). */
+  ref?: React.Ref<MeridianInputRef> | undefined;
 }
 
 export function MeridianInput({

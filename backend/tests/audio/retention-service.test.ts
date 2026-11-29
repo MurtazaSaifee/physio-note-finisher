@@ -34,7 +34,7 @@ describe("retentionService", () => {
   });
 
   describe("getExpiredAudioRecords", () => {
-    it("returns voice jobs older than retention period for a given clinic", () => {
+    it("returns voice jobs older than retention period for a given clinic", async () => {
       const oldJob = enqueueTranscriptionJob(store, {
         clinicId: "clinic-a",
         patientId: "patient-1",
@@ -51,7 +51,7 @@ describe("retentionService", () => {
         uploadId: "upload-2",
       });
 
-      const expired = getExpiredAudioRecords({
+      const expired = await getExpiredAudioRecords({
         clinicId: "clinic-a",
         retentionPeriod: "30d",
         batchSize: 100,
@@ -62,7 +62,7 @@ describe("retentionService", () => {
       expect(expired.map((j) => j.jobId)).not.toContain(recentJob.jobId);
     });
 
-    it("returns nothing for forever retention", () => {
+    it("returns nothing for forever retention", async () => {
       const job = enqueueTranscriptionJob(store, {
         clinicId: "clinic-a",
         patientId: "patient-1",
@@ -72,7 +72,7 @@ describe("retentionService", () => {
       entry.createdAt = daysAgo(365).toISOString();
       store.jobs.set(job.jobId, entry);
 
-      const expired = getExpiredAudioRecords({
+      const expired = await getExpiredAudioRecords({
         clinicId: "clinic-a",
         retentionPeriod: "forever",
         batchSize: 100,
@@ -82,7 +82,7 @@ describe("retentionService", () => {
       expect(expired).toHaveLength(0);
     });
 
-    it("respects batch size", () => {
+    it("respects batch size", async () => {
       for (let i = 0; i < 5; i++) {
         const j = enqueueTranscriptionJob(store, {
           clinicId: "clinic-a",
@@ -94,7 +94,7 @@ describe("retentionService", () => {
         store.jobs.set(j.jobId, entry);
       }
 
-      const expired = getExpiredAudioRecords({
+      const expired = await getExpiredAudioRecords({
         clinicId: "clinic-a",
         retentionPeriod: "30d",
         batchSize: 2,
@@ -104,7 +104,7 @@ describe("retentionService", () => {
       expect(expired).toHaveLength(2);
     });
 
-    it("filters by clinicId", () => {
+    it("filters by clinicId", async () => {
       const clinicAJob = enqueueTranscriptionJob(store, {
         clinicId: "clinic-a",
         patientId: "patient-1",
@@ -123,7 +123,7 @@ describe("retentionService", () => {
       entryB.createdAt = daysAgo(31).toISOString();
       store.jobs.set(clinicBJob.jobId, entryB);
 
-      const expired = getExpiredAudioRecords({
+      const expired = await getExpiredAudioRecords({
         clinicId: "clinic-a",
         retentionPeriod: "30d",
         batchSize: 100,
@@ -134,7 +134,7 @@ describe("retentionService", () => {
       expect(expired.map((j) => j.jobId)).not.toContain(clinicBJob.jobId);
     });
 
-    it("does not return already deleted records", () => {
+    it("does not return already deleted records", async () => {
       const job = enqueueTranscriptionJob(store, {
         clinicId: "clinic-a",
         patientId: "patient-1",
@@ -145,7 +145,7 @@ describe("retentionService", () => {
       entry.audioDeletedAt = new Date().toISOString();
       store.jobs.set(job.jobId, entry);
 
-      const expired = getExpiredAudioRecords({
+      const expired = await getExpiredAudioRecords({
         clinicId: "clinic-a",
         retentionPeriod: "30d",
         batchSize: 100,

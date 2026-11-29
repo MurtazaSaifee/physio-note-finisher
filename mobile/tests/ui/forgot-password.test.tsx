@@ -22,6 +22,7 @@ vi.mock("react-native", () => ({
   Pressable: "Pressable",
   ActivityIndicator: "ActivityIndicator",
   KeyboardAvoidingView: "KeyboardAvoidingView",
+  ScrollView: "ScrollView",
   Platform: { OS: "android" },
   StyleSheet: {
     create: (styles: Record<string, unknown>) => styles,
@@ -51,6 +52,13 @@ function collectText(node: any): string {
   return "";
 }
 
+function isInsideScrollView(node: any): boolean {
+  for (let current = node.parent; current; current = current.parent) {
+    if (current.type === "ScrollView") return true;
+  }
+  return false;
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   forgotPasswordHookState.initiate.isPending = false;
@@ -64,15 +72,28 @@ beforeEach(() => {
 });
 
 describe("ForgotPasswordScreen", () => {
-  it("keeps reset content-height sized for the shared auth ScrollView", async () => {
+  it("keeps the main button outside the scrolling form so the keyboard cannot hide it", async () => {
     let renderer: any;
     await act(async () => {
       renderer = create(<ForgotPasswordScreen onSuccess={vi.fn()} onBack={vi.fn()} />);
     });
-    const container = renderer.root.findByType("KeyboardAvoidingView");
+    expect(renderer.root.findByType("KeyboardAvoidingView").props.style).toMatchObject({ flex: 1 });
+    expect(isInsideScrollView(renderer.root.findByProps({ testID: "forgotpassword-send-button" }))).toBe(false);
+    expect(isInsideScrollView(renderer.root.findByProps({ testID: "forgotpassword-email-input" }))).toBe(true);
+  });
 
-    expect(container.props.style).toMatchObject({ width: "100%" });
-    expect(container.props.style).not.toHaveProperty("flex", 1);
+  it("keeps Reset Password outside the scrolling form on the second step too", async () => {
+    let renderer: any;
+    await act(async () => {
+      renderer = create(<ForgotPasswordScreen onSuccess={vi.fn()} onBack={vi.fn()} />);
+    });
+    await act(async () => {
+      renderer.root.findByProps({ testID: "forgotpassword-email-input" }).props.onChangeText("test@example.com");
+    });
+    await act(async () => {
+      await renderer.root.findByProps({ testID: "forgotpassword-send-button" }).props.onPress();
+    });
+    expect(isInsideScrollView(renderer.root.findByProps({ testID: "forgotpassword-reset-button" }))).toBe(false);
   });
 
   it("renders initiate step initially", async () => {
@@ -167,7 +188,7 @@ describe("ForgotPasswordScreen", () => {
     expect(text).not.toContain("SES timeout");
   });
 
-  it("preserves the safe invalid-verification-code message during password reset", async () => {
+  it("says a wrong code may have expired, clears the code box and keeps the connection message separate", async () => {
     forgotPasswordHookState.reset.mutateAsync.mockRejectedValueOnce(
       new Error("Invalid verification code"),
     );
@@ -187,7 +208,7 @@ describe("ForgotPasswordScreen", () => {
 
     await act(async () => {
       renderer.root.findByProps({ testID: "forgotpassword-code-input" }).props.onChangeText("123456");
-      renderer.root.findByProps({ testID: "forgotpassword-newpassword-input" }).props.onChangeText("password123");
+      renderer.root.findByProps({ testID: "forgotpassword-newpassword-input" }).props.onChangeText("correct horse battery");
     });
 
     await act(async () => {
@@ -195,8 +216,24 @@ describe("ForgotPasswordScreen", () => {
     });
 
     const text = collectText(renderer.toJSON());
-    expect(text).toContain("Invalid verification code");
+    expect(text).toContain("That code is wrong or has expired");
     expect(text).not.toContain("Something went wrong. Please try again.");
+    expect(renderer.root.findByProps({ testID: "forgotpassword-code-input" }).props.value).toBe("");
+  });
+
+  it("states the password rules before anything is typed", async () => {
+    let renderer: any;
+    await act(async () => {
+      renderer = create(<ForgotPasswordScreen onSuccess={vi.fn()} onBack={vi.fn()} />);
+    });
+    await act(async () => {
+      renderer.root.findByProps({ testID: "forgotpassword-email-input" }).props.onChangeText("test@example.com");
+    });
+    await act(async () => {
+      await renderer.root.findByProps({ testID: "forgotpassword-send-button" }).props.onPress();
+    });
+    expect(collectText(renderer.toJSON())).toContain("Use at least 12 characters and choose a password that is harder to guess.");
+    expect(renderer.root.findByProps({ testID: "forgotpassword-newpassword-input" }).props.returnKeyType).toBe("done");
   });
 
   it("keeps the new password hidden by default and lets the user reveal it", async () => {
@@ -252,7 +289,7 @@ describe("ForgotPasswordScreen", () => {
 
     await act(async () => {
       renderer.root.findByProps({ testID: "forgotpassword-code-input" }).props.onChangeText("123");
-      renderer.root.findByProps({ testID: "forgotpassword-newpassword-input" }).props.onChangeText("password123");
+      renderer.root.findByProps({ testID: "forgotpassword-newpassword-input" }).props.onChangeText("correct horse battery");
     });
 
     await act(async () => {

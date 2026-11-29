@@ -249,12 +249,15 @@ export async function deleteObject(keyOrUrl: string): Promise<void> {
 /**
  * Create a presigned URL for uploading an object directly to S3.
  * Signs a PutObjectCommand with the given content type and expiry.
+ * With `contentLength`, the size is signed too: S3 then refuses an upload of
+ * any other size, so a link issued for a 2 MB recording cannot carry 2 GB.
  * Returns a local fallback URL when S3 is not configured (dev mode).
  */
 export async function createPresignedUploadUrl(
   storageKey: string,
   contentType: string,
   expiresInSeconds?: number,
+  contentLength?: number,
 ): Promise<string> {
   const ttl = expiresInSeconds ?? Number(process.env.PRESIGNED_UPLOAD_TTL_SECONDS || "300");
 
@@ -266,10 +269,13 @@ export async function createPresignedUploadUrl(
       Bucket: bucket,
       Key: key,
       ContentType: contentType,
+      ...(contentLength !== undefined ? { ContentLength: contentLength } : {}),
     });
     const url = await getSignedUrl(client, command, {
       expiresIn: ttl,
-      signableHeaders: new Set(["content-type"]),
+      signableHeaders: new Set(
+        contentLength !== undefined ? ["content-type", "content-length"] : ["content-type"],
+      ),
     });
     logger.info("s3.presigned_upload_url_created", { bucket, key, contentType, ttl });
     return url;

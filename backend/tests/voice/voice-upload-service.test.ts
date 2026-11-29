@@ -34,7 +34,7 @@ describe("voice upload service", () => {
     putObject.mockReset();
   });
 
-  it("signs the upload URL with the incoming audio mime type", async () => {
+  it("signs the upload URL with the audio mime type and the declared size", async () => {
     const upload = await createVoiceUploadSession({
       clinicId: "clinic-1",
       patientId: "patient-1",
@@ -44,9 +44,12 @@ describe("voice upload service", () => {
       durationSeconds: 8,
     });
 
+    // The size is signed too, so S3 refuses a bigger file on the same link.
     expect(createPresignedUploadUrl).toHaveBeenCalledWith(
       upload.storageKey,
       "audio/m4a",
+      undefined,
+      4096,
     );
   });
 

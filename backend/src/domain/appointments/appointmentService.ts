@@ -9,6 +9,7 @@ import type {
   StartSessionFromAppointmentResponse,
   UpdateAppointmentRequest,
 } from "../../../../shared/contracts/appointments.js";
+import { APPOINTMENT_STATUS_VALUES, APPOINTMENT_SYNC_STATUS_VALUES, dbEnum } from "../../data/dbValues.js";
 
 export class AppointmentNotFoundError extends Error {
   constructor() {
@@ -101,11 +102,11 @@ function toDetail(
     patientName,
     scheduledAt: row.scheduledAt.toISOString(),
     durationMinutes: row.durationMinutes,
-    status: row.status,
+    status: dbEnum(row.status, APPOINTMENT_STATUS_VALUES, "Appointment.status"),
     linkedSessionId: row.linkedSessionId,
     reminderText: buildReminderText(patientName, row.scheduledAt),
     notes: row.notes,
-    syncStatus: row.syncStatus,
+    syncStatus: dbEnum(row.syncStatus, APPOINTMENT_SYNC_STATUS_VALUES, "Appointment.syncStatus"),
     syncedAt: row.syncedAt?.toISOString() ?? null,
     googleEventId: row.googleEventId,
     createdAt: row.createdAt.toISOString(),

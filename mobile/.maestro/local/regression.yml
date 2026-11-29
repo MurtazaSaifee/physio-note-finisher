@@ -18,3 +18,9 @@ appId: ${APP_ID}
 - runFlow:
     label: Manual note and export
     file: ../shared/manual-note-export.yml
+- runFlow:
+    label: Offline edit then sync
+    file: ../shared/offline-note-sync.yml
+- runFlow:
+    label: Silent token refresh
+    file: ../shared/silent-token-refresh.yml

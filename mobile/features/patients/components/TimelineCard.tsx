@@ -10,6 +10,7 @@ type TimelineCardProps = {
   statusTestID?: string;
 };
 
+import { formatClinicalDate } from "../../ui/formatClinicalDate";
 import { meridian } from "../../ui/meridian/tokens";
 import { typography } from "../../ui/meridian/typography";
 import { MeridianCard, MeridianStatusPill, StatusPillType } from "../../ui/meridian/primitives";
@@ -20,16 +21,7 @@ function formatLabel(value: string | null): string {
 }
 
 function formatDisplayDate(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    return "Not available";
-  }
-
-  return date.toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  });
+  return formatClinicalDate(value) ?? "Not available";
 }
 
 export function TimelineCard({
@@ -100,8 +92,11 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   cardActions: {
+    flexShrink: 1,
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
+    justifyContent: "flex-end",
     gap: 8,
   },
   datePill: {
@@ -131,6 +126,7 @@ const styles = StyleSheet.create({
     color: meridian.color.text,
   },
   openCue: {
+    flexShrink: 1,
     ...typography.label,
     color: meridian.color.primary,
     fontWeight: "600",

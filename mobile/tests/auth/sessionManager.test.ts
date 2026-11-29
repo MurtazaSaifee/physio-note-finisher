@@ -6,6 +6,8 @@ import {
   getRefreshToken,
   setSecureStoreImplementation,
 } from "../../features/auth/storage/refreshTokenStore";
+import { getDraft, saveDraft, clearOfflinePhiData } from "../../features/offline/storage/queueStore";
+import { takeSessionExpired } from "../../features/auth/sessionNotice";
 import { SessionManager } from "../../features/auth/services/sessionManager";
 
 describe("session manager", () => {
@@ -128,11 +130,10 @@ describe("session manager", () => {
     expect(protectedCall).toHaveBeenCalledTimes(2);
   });
 
-  it("forces re-login when refresh fails twice", async () => {
+  it("forces re-login when the server rejects the refresh token", async () => {
     const refresh = vi
       .fn()
-      .mockRejectedValueOnce(new Error("first refresh failure"))
-      .mockRejectedValueOnce(new Error("second refresh failure"));
+      .mockRejectedValueOnce(Object.assign(new Error("Invalid refresh token"), { status: 401 }));
 
     const manager = new SessionManager({
       authApi: {
@@ -153,8 +154,45 @@ describe("session manager", () => {
       }),
     ).rejects.toThrow(/Unauthenticated/);
 
-    expect(refresh).toHaveBeenCalledTimes(2);
+    expect(refresh).toHaveBeenCalledTimes(1);
     expect(manager.getState()).toBe("unauthenticated");
     expect(await getRefreshToken()).toBeNull();
+  });
+
+  function makeManager(refresh: ReturnType<typeof vi.fn>) {
+    return new SessionManager({
+      authApi: {
+        login: vi.fn(async () => ({ accessToken: "a", refreshToken: "r" })),
+        refresh,
+        logout: vi.fn(async () => ({ revoked: true })),
+      },
+    });
+  }
+
+  it("keeps unsent drafts when the sign-in expires and restores them for the same clinician", async () => {
+    clearOfflinePhiData();
+    const refresh = vi.fn().mockRejectedValue(Object.assign(new Error("no"), { status: 401 }));
+    const manager = makeManager(refresh);
+    await manager.signIn("Clinician@example.com", "Passw0rd!");
+    saveDraft("s1", { subjective: "kept", objective: "", assessment: "", plan: "" });
+    await manager.restoreSession();
+    expect(manager.getState()).toBe("unauthenticated");
+    expect(takeSessionExpired()).toBe(true);
+    await manager.signIn("clinician@example.com", "Passw0rd!");
+    expect(getDraft("s1")?.subjective).toBe("kept");
+  });
+
+  it("deletes unsent drafts on Log Out and when a different clinician signs in", async () => {
+    clearOfflinePhiData();
+    const manager = makeManager(vi.fn());
+    await manager.signIn("one@example.com", "Passw0rd!");
+    saveDraft("s1", { subjective: "x", objective: "", assessment: "", plan: "" });
+    await manager.signOut();
+    expect(getDraft("s1")).toBeNull();
+
+    await manager.signIn("one@example.com", "Passw0rd!");
+    saveDraft("s2", { subjective: "y", objective: "", assessment: "", plan: "" });
+    await manager.signIn("two@example.com", "Passw0rd!");
+    expect(getDraft("s2")).toBeNull();
   });
 });

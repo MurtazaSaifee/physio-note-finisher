@@ -42,8 +42,10 @@ export function resolveApiBaseUrl(): string {
         expoHost &&
         !isLoopbackHost(expoHost)
       ) {
-        parsed.hostname = expoHost;
-        return sanitizeUrl(parsed.toString());
+        // URL fields are read-only in React Native 0.88, so rebuild the origin.
+        const port = parsed.port ? `:${parsed.port}` : "";
+        const path = parsed.pathname === "/" ? "" : parsed.pathname;
+        return sanitizeUrl(`${parsed.protocol}//${expoHost}${port}${path}`);
       }
     } catch {
       return sanitizedEnvBaseUrl;

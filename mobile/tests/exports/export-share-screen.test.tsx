@@ -23,6 +23,7 @@ vi.mock("expo-print", () => ({
 
 vi.mock("expo-file-system/legacy", () => ({
   documentDirectory: "file:///documents/",
+  cacheDirectory: "file:///cache/",
   copyAsync,
   deleteAsync,
   makeDirectoryAsync,
@@ -585,22 +586,51 @@ describe("export document service", () => {
       message: "Keep moving every hour and continue your home plan.",
     });
     expect(printToFileAsync).toHaveBeenCalledTimes(1);
-    expect(shareAsync).toHaveBeenCalledWith("file:///cache/export.pdf");
+    expect(shareAsync).toHaveBeenCalledWith("file:///cache/Summary - AL - 2026-04-30.pdf");
     expect(deleteAsync).toHaveBeenCalledWith("file:///cache/export.pdf", { idempotent: true });
+    expect(deleteAsync).toHaveBeenCalledWith("file:///cache/Summary - AL - 2026-04-30.pdf", { idempotent: true });
     expect(recordExportAction).toHaveBeenNthCalledWith(1, {
       patientId: "patient-1",
       sessionId: "session-1",
-      action: "shared",
+      action: "share_opened",
       type: "patientSummary",
       format: "text",
     });
     expect(recordExportAction).toHaveBeenNthCalledWith(2, {
       patientId: "patient-1",
       sessionId: "session-1",
-      action: "shared",
+      action: "share_opened",
       type: "patientSummary",
       format: "pdf",
     });
+  });
+
+  it("still finishes a share when recording it fails, for example on an older backend", async () => {
+    const recordExportAction = vi.fn().mockRejectedValue(new Error("400 Invalid action"));
+    share.mockResolvedValue({ action: "sharedAction" });
+
+    const { sharePatientSummaryText, sharePatientSummaryPdf, shareFullNotePdf } = await import("../../features/exports/exportDocumentService");
+    const base = {
+      patientId: "patient-1",
+      sessionId: "session-1",
+      noteStatus: "finalized" as const,
+      patientName: "Ada Lovelace",
+      visitDate: "2026-04-30",
+      recordExportAction,
+    };
+
+    await expect(sharePatientSummaryText({ ...base, patientSummary: "Keep moving." })).resolves.toBe("Keep moving.");
+    await expect(sharePatientSummaryPdf({ ...base, patientSummary: "Keep moving." })).resolves.toBeTypeOf("string");
+    await expect(shareFullNotePdf({
+      ...base,
+      patientDateOfBirth: "1990-01-01",
+      visitType: "manual SOAP note",
+      clinicianName: "Dr Rao",
+      clinicianLicense: "On file",
+      sections: { subjective: "S", objective: "O", assessment: "A", plan: "P" },
+      finalNote: "S O A P",
+    })).resolves.toBeTypeOf("string");
+    expect(recordExportAction).toHaveBeenCalledTimes(3);
   });
 
   it("does not record a share action when the user dismisses the share sheet", async () => {
@@ -699,8 +729,8 @@ describe("export share screen", () => {
     );
 
     const text = collectText(renderer.toJSON());
-    expect(text).toContain("DOB: Jan 23, 1990");
-    expect(text).toContain("Apr 30, 2026");
+    expect(text).toContain("DOB: 23 Jan 1990");
+    expect(text).toContain("30 Apr 2026");
     expect(text).not.toContain("1990-01-23");
     expect(text).not.toContain("2026-04-30");
   });
@@ -718,8 +748,8 @@ describe("export share screen", () => {
     );
 
     const formattedText = collectText(renderer.toJSON());
-    expect(formattedText).toContain("DOB: Jan 23, 1990");
-    expect(formattedText).toContain("Apr 30, 2026");
+    expect(formattedText).toContain("DOB: 23 Jan 1990");
+    expect(formattedText).toContain("30 Apr 2026");
 
     for (const [patientDateOfBirth, sessionDate] of [
       ["not-a-date", "not-a-date"],
@@ -785,9 +815,9 @@ describe("export share screen", () => {
       "export-share-export-pdf-button",
     ]);
     expect(fullNoteActions.map((action) => collectText(action))).toEqual([
-      "Share PDF",
+      "Share as PDF",
       "Copy Note",
-      "Save as PDF",
+      "Save PDF",
     ]);
     expect(fullNoteActions.map((action) => action.props.variant)).toEqual([
       "primary",
@@ -809,7 +839,7 @@ describe("export share screen", () => {
     });
 
     expect(collectText(renderer.toJSON())).toContain("Share Summary Text");
-    expect(collectText(renderer.toJSON())).toContain("Export Summary PDF");
+    expect(collectText(renderer.toJSON())).toContain("Share as PDF");
     expect(collectText(renderer.toJSON())).not.toContain("Copy Note");
     expect(collectText(renderer.toJSON())).not.toContain("Save to Record");
   });
@@ -845,16 +875,44 @@ describe("export share screen", () => {
       await sharePdfButton.props.onPress?.();
     });
 
-    expect(shareAsync).toHaveBeenCalledWith("file:///cache/export.pdf");
+    expect(shareAsync).toHaveBeenCalledWith("file:///cache/Note - AL - 2026-04-30.pdf");
     expect(exportRecordsHookState.createExportRecord).toHaveBeenCalledWith({
       patientId: "patient-1",
       sessionId: "session-1",
       input: {
-        action: "shared",
+        action: "share_opened",
         type: "fullNote",
         format: "pdf",
       },
     });
+  });
+
+  it("confirms Copy Note in the app and names shared files with initials, not the full name", async () => {
+    const { exportFileName } = await import("../../features/exports/exportDocumentService");
+    expect(exportFileName("Note", "Ada Lovelace", "2026-11-14")).toBe("Note - AL - 2026-11-14.pdf");
+    expect(exportFileName("Summary", "Priya", "not a date")).toBe("Summary - P.pdf");
+
+    const { ExportShareScreen } = await import("../../features/exports/screens/ExportShareScreen");
+    const renderer = await render(
+      <ExportShareScreen
+        patientId="patient-1"
+        sessionId="session-1"
+        noteStatus="finalized"
+        patientName="Ada Lovelace"
+        patientDateOfBirth="1990-01-23"
+        visitDate="2026-04-30"
+        visitType="Follow-up"
+        clinicianName="Dr. Elena Rostova, DPT"
+        clinicianLicense="PT-8839201"
+        finalNote="Stored final note"
+        patientSummary="Keep moving."
+        sections={{ subjective: "a", objective: "b", assessment: "c", plan: "d" }}
+      />,
+    );
+    await act(async () => {
+      await renderer.root.findByProps({ testID: "export-share-copy-note-button" }).props.onPress?.();
+    });
+    expect(collectText(renderer.toJSON())).toContain("Copied.");
   });
 
   it("routes Save as PDF through the private saved-PDF path", async () => {

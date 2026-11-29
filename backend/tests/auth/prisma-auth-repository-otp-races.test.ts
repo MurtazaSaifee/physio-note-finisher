@@ -100,6 +100,9 @@ vi.mock("../../src/data/prismaClient.js", () => ({
         if (where.lastSentAt && state.lastSentAt > where.lastSentAt.lte) {
           return { count: 0 };
         }
+        if (where.expiresAt && state.expiresAt > where.expiresAt.lte) {
+          return { count: 0 };
+        }
 
         otpStates.set(state.userId, {
           ...state,
@@ -224,6 +227,36 @@ describe("PrismaAuthRepository OTP race guards", () => {
     expect(outcomes.filter((outcome) => outcome.status === "reserved")).toHaveLength(1);
     expect(await repository.findOtpStateByUserId(userId)).toMatchObject({
       resends: 3,
+    });
+  });
+
+  it("starts a fresh round of resends once the last code has expired", async () => {
+    const repository = new PrismaAuthRepository();
+    await repository.saveOtpState(
+      otpState({
+        resends: 3,
+        lastSentAt: new Date("2026-07-17T15:00:00.000Z"),
+        expiresAt: new Date("2026-07-17T15:10:00.000Z"),
+      }),
+    );
+
+    const outcome = await repository.reserveOtpResend({
+      id: "otp-next",
+      userId,
+      clinicId,
+      email: "clinician@example.com",
+      codeHash: "hash-next",
+      expiresAt: new Date("2026-07-17T15:30:00.000Z"),
+      now: new Date("2026-07-17T15:20:00.000Z"),
+      cooldownMs: 60_000,
+      maxResends: 3,
+    });
+
+    expect(outcome).toEqual({ status: "reserved", resends: 0 });
+    expect(await repository.findOtpStateByUserId(userId)).toMatchObject({
+      resends: 0,
+      attempts: 0,
+      codeHash: "hash-next",
     });
   });
 

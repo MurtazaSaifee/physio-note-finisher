@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Walks the core clinical flow against a local API with zero API keys:
+# Walks the core clinical flow against an API (local by default, with zero
+# API keys; or a deployment: API=https://… LOGIN_EMAIL=… LOGIN_PASSWORD=…):
 # sign in → patient → session → consent → voice upload → transcript
 # → SOAP draft → patient summary → finalize → PDF export → tenant isolation.
 #
@@ -21,6 +22,13 @@ call() { # method path [json-body]
   local args=(-sS -X "$method" "$API$path" -H "authorization: Bearer $TOKEN" -H "x-clinic-id: $CLINIC")
   if [[ -n "$body" ]]; then args+=(-H 'content-type: application/json' --data "$body"); fi
   curl "${args[@]}"
+}
+
+# Local storage hands out API paths; S3 hands out presigned https URLs, which
+# carry their own signature and must not get the API's headers.
+file_url() { if [[ "$1" == http* ]]; then echo "$1"; else echo "$API$1"; fi; }
+set_file_auth() { # sets AUTH for fetching $1
+  if [[ "$1" == http* ]]; then AUTH=(); else AUTH=(-H "authorization: Bearer $TOKEN" -H "x-clinic-id: $CLINIC"); fi
 }
 
 step "1. Sign in (access + rotating refresh token)"
@@ -46,21 +54,30 @@ call POST "/api/v1/voice/consents" "$(jq -n --arg p "$PATIENT" '{patientId: $p, 
   | jq -c '.data | {type, status, consentTextVersion}'
 
 step "5. Upload a voice recap: start → send bytes → complete"
-head -c 4096 /dev/urandom >"$WORK/recap.m4a" # any bytes: the local demo STT returns a fixed recap
-UPLOAD=$(call POST "/api/v1/voice/uploads" "$(jq -n --arg c "$CLINIC" --arg p "$PATIENT" \
-  '{clinicId: $c, patientId: $p, mimeType: "audio/m4a", fileName: "recap.m4a", fileSizeBytes: 4096, durationSeconds: 30}')")
+if [[ -n "${AUDIO_FILE:-}" ]]; then
+  cp "$AUDIO_FILE" "$WORK/recap.m4a" # a real recording, for a deployment with real speech-to-text
+else
+  head -c 4096 /dev/urandom >"$WORK/recap.m4a" # any bytes: the local demo STT returns a fixed recap
+fi
+AUDIO_BYTES=$(wc -c <"$WORK/recap.m4a" | tr -d ' ')
+AUDIO_SECONDS="${AUDIO_SECONDS:-30}" # real length: over 30 s uses the batch speech-to-text API
+UPLOAD=$(call POST "/api/v1/voice/uploads" "$(jq -n --arg c "$CLINIC" --arg p "$PATIENT" --arg b "$AUDIO_BYTES" --arg d "$AUDIO_SECONDS" \
+  '{clinicId: $c, patientId: $p, mimeType: "audio/m4a", fileName: "recap.m4a", fileSizeBytes: ($b | tonumber), durationSeconds: ($d | tonumber)}')")
 UPLOAD_ID=$(jq -r '.data.uploadId' <<<"$UPLOAD")
 STORAGE_KEY=$(jq -r '.data.storageKey' <<<"$UPLOAD")
-curl -sS -f -X PUT "$API$(jq -r '.data.uploadUrl' <<<"$UPLOAD")" -H "authorization: Bearer $TOKEN" \
-  -H "x-clinic-id: $CLINIC" -H 'content-type: audio/m4a' --data-binary @"$WORK/recap.m4a" >/dev/null
+UPLOAD_URL=$(jq -r '.data.uploadUrl' <<<"$UPLOAD")
+set_file_auth "$UPLOAD_URL"
+curl -sS -f -X PUT "$(file_url "$UPLOAD_URL")" ${AUTH[@]+"${AUTH[@]}"} \
+  -H 'content-type: audio/m4a' --data-binary @"$WORK/recap.m4a" >/dev/null
 JOB=$(call POST "/api/v1/voice/uploads/$UPLOAD_ID/complete" "$(jq -n --arg c "$CLINIC" --arg p "$PATIENT" \
-  --arg u "$UPLOAD_ID" --arg k "$STORAGE_KEY" '{clinicId: $c, patientId: $p, uploadId: $u, storageKey: $k, durationSeconds: 30}')" \
+  --arg u "$UPLOAD_ID" --arg k "$STORAGE_KEY" --arg d "$AUDIO_SECONDS" \
+  '{clinicId: $c, patientId: $p, uploadId: $u, storageKey: $k, durationSeconds: ($d | tonumber)}')" \
   | jq -r '.data.transcriptionJobId')
 echo "stored at $STORAGE_KEY"
 echo "voice job $JOB"
 
 step "6. Wait for transcription"
-for _ in $(seq 1 30); do
+for _ in $(seq 1 90); do
   STATUS=$(call GET "/api/v1/voice/jobs/$JOB" | jq -r '.data.status')
   [[ "$STATUS" == "succeeded" || "$STATUS" == "failed" ]] && break
   sleep 1
@@ -89,7 +106,9 @@ for _ in $(seq 1 30); do
   sleep 1
 done
 DOWNLOAD=$(call POST "/api/v1/patients/$PATIENT/sessions/$SESSION/exports/$EXPORT_ID/download" '{}' | jq -r '.data.downloadUrl')
-curl -sS -f "$API$DOWNLOAD" -H "authorization: Bearer $TOKEN" -H "x-clinic-id: $CLINIC" -o "$WORK/note.pdf"
+set_file_auth "$DOWNLOAD"
+curl -sS -f "$(file_url "$DOWNLOAD")" ${AUTH[@]+"${AUTH[@]}"} -o "$WORK/note.pdf"
+echo "$DOWNLOAD" >"$WORK/download-url"
 cp "$WORK/note.pdf" ./physio-note-export.pdf
 echo "saved ./physio-note-export.pdf ($(wc -c <"$WORK/note.pdf" | tr -d ' ') bytes)"
 

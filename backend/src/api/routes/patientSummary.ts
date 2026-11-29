@@ -10,6 +10,10 @@ import {
   generatePatientSummary,
   savePatientSummary,
 } from "../../domain/voice/patientSummaryService.js";
+import {
+  ProviderError,
+  providerErrorResponse,
+} from "../../domain/voice/providers/providerErrors.js";
 import type { PatientSummaryProvider } from "../../domain/voice/providers/providerTypes.js";
 import {
   authenticate,
@@ -22,6 +26,7 @@ import {
 } from "../middleware/common.js";
 import { createAuthRateLimitMiddleware } from "../middleware/rateLimit.js";
 import { requirePatientAiConsent } from "../middleware/requirePatientAiConsent.js";
+import { enforceClinicAiQuota } from "../middleware/clinicQuota.js";
 import { createLogger } from "../../observability/logger.js";
 
 const logger = createLogger({ component: "patientSummaryRoutes" });
@@ -53,9 +58,17 @@ async function authorizeSummaryAccess(
   await authorizeClinic(request, reply);
 }
 
-function summaryErrorResponse(error: unknown): { statusCode: number; error: string } {
+function summaryErrorResponse(error: unknown): {
+  statusCode: number;
+  error: string;
+  code?: string;
+} {
   if (error instanceof SessionNotFoundError || error instanceof NoteNotFoundError) {
     return { statusCode: 404, error: error.message };
+  }
+  if (error instanceof ProviderError) {
+    const response = providerErrorResponse(error);
+    return { statusCode: response.statusCode, ...response.body };
   }
 
   return { statusCode: 500, error: "Patient summary request failed" };
@@ -85,6 +98,9 @@ export function registerPatientSummaryRoutes(
           reply,
         ))
       ) {
+        return;
+      }
+      if (!(await enforceClinicAiQuota(authenticated.auth.clinicId, "text", reply))) {
         return;
       }
       try {
@@ -123,7 +139,9 @@ export function registerPatientSummaryRoutes(
           errorCode: "patient_summary_generation_failed",
         });
 
-        return reply.code(response.statusCode).send({ error: response.error });
+        return reply
+          .code(response.statusCode)
+          .send(response.code ? { error: response.error, code: response.code } : { error: response.error });
       }
     },
   });

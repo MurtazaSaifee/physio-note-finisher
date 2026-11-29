@@ -88,6 +88,11 @@ vi.mock("../../features/notes/hooks/useNotes.js", () => ({
   useReopenManualNote: vi.fn(() => hookState.reopenManualNote),
   useRegenerateSoapSection: vi.fn(() => hookState.regenerateSoapSection),
 }));
+const connectivity = vi.hoisted(() => ({ online: true }));
+vi.mock("../../features/offline/services/connectivity", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../features/offline/services/connectivity")>()),
+  getConnectivityState: () => connectivity.online,
+}));
 vi.mock("../../features/voice/hooks/useSoapGeneration.js", () => ({
   useGenerateSoapDraft: vi.fn(() => hookState.generateSoapDraft),
   useRegenerateSoapSection: vi.fn(() => hookState.regenerateSoapSection),
@@ -258,7 +263,7 @@ describe("ManualSoapComposerScreen guided workflow", () => {
     await act(async () => {
       renderer.root.findByProps({ testID: "note-start-manual-button" }).props.onPress();
     });
-    expect(text(renderer.toJSON())).toContain("Draft in progress");
+    expect(text(renderer.toJSON())).toContain("Saved on this phone");
 
     await act(async () => {
       renderer.root.findByProps({ testID: "note-patient-1-pill" }).props.onPress();
@@ -347,12 +352,101 @@ describe("ManualSoapComposerScreen guided workflow", () => {
     await act(async () => {
       renderer.root.findByProps({ testID: "note-back-button" }).props.onPress();
     });
-    expect(renderer.root.findByProps({ testID: "note-capture-stage" })).toBeTruthy();
-    expect(onBack).not.toHaveBeenCalled();
+    // The note already exists, so Back leaves it instead of reopening "Create this note".
+    expect(onBack).toHaveBeenCalledTimes(1);
+  });
 
-    await act(async () => {
-      renderer.root.findByProps({ testID: "note-back-button" }).props.onPress();
-    });
+  it("lets a manual note be finalized when every AI call fails", async () => {
+    hookState.manualNote.data = makeNote();
+    hookState.generatePatientSummary.generatePatientSummary.mockRejectedValue(new Error("AI unavailable"));
+    hookState.regenerateSoapSection.regenerateSoapSection.mockRejectedValue(new Error("AI unavailable"));
+    const renderer = await render(<ManualSoapComposerScreen initialPatientId="patient-1" initialSessionId="session-1" />);
+    await act(async () => renderer.root.findByProps({ testID: "note-continue-final-review-button" }).props.onPress());
+    expect(renderer.root.findByProps({ testID: "note-final-review-stage" })).toBeTruthy();
+    expect(renderer.root.findByProps({ testID: "note-finalize-action-button" }).props.disabled).toBe(false);
+    await act(async () => renderer.root.findByProps({ testID: "note-finalize-action-button" }).props.onPress());
+    await act(async () => renderer.root.findByProps({ testID: "note-confirm-action-button" }).props.onPress());
+    expect(hookState.finalizeManualNote.finalizeManualNote).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not generate a summary on arrival for a manual note, and says the summary is optional", async () => {
+    hookState.manualNote.data = makeNote();
+    const renderer = await render(<ManualSoapComposerScreen initialPatientId="patient-1" initialSessionId="session-1" />);
+    await act(async () => renderer.root.findByProps({ testID: "note-continue-final-review-button" }).props.onPress());
+    expect(hookState.generatePatientSummary.generatePatientSummary).not.toHaveBeenCalled();
+    expect(text(renderer.toJSON())).toContain("A summary is optional");
+    expect(text(renderer.toJSON())).not.toContain("Could not");
+    // Empty summary: Generate with AI runs at once, with no "Replace?" prompt.
+    await act(async () => renderer.root.findByProps({ testID: "note-generate-summary-button" }).props.onPress());
+    expect(renderer.root.findAllByProps({ testID: "note-confirm-replace-summary-button" })).toHaveLength(0);
+    expect(hookState.generatePatientSummary.generatePatientSummary).toHaveBeenCalledTimes(1);
+  });
+
+  it("names the consent cause when AI cannot write the summary, and recaps the four sections to edit", async () => {
+    hookState.manualNote.data = makeNote();
+    hookState.generatePatientSummary.generatePatientSummary.mockRejectedValueOnce(new Error("patient_consent_required"));
+    const renderer = await render(<ManualSoapComposerScreen initialPatientId="patient-1" initialSessionId="session-1" />);
+    await act(async () => renderer.root.findByProps({ testID: "note-continue-final-review-button" }).props.onPress());
+    await act(async () => renderer.root.findByProps({ testID: "note-generate-summary-button" }).props.onPress());
+    expect(text(renderer.toJSON())).toContain("Recording consent is not on file for this patient");
+    expect(text(renderer.toJSON())).toContain("Continue progressive loading");
+    await act(async () => renderer.root.findByProps({ testID: "note-recap-plan-card" }).props.onPress());
+    expect(renderer.root.findByProps({ testID: "note-plan-editor" })).toBeTruthy();
+  });
+
+  it("shows an AI failure inside the section editor and hides Refine with AI when there is no recap", async () => {
+    hookState.manualNote.data = makeNote();
+    hookState.regenerateSoapSection.regenerateSoapSection.mockRejectedValueOnce(new Error("Network"));
+    const renderer = await render(<ManualSoapComposerScreen initialPatientId="patient-1" initialSessionId="session-1" initialTranscriptText="Recap." />);
+    await openSection(renderer, "plan");
+    await act(async () => renderer.root.findByProps({ testID: "note-regenerate-plan-button" }).props.onPress());
+    await act(async () => renderer.root.findByProps({ testID: "note-regenerate-replace-button" }).props.onPress());
+    expect(renderer.root.findByProps({ testID: "note-section-feedback" }).props.children).toContain("Could not regenerate");
+
+    const noRecap = await render(<ManualSoapComposerScreen initialPatientId="patient-1" initialSessionId="session-1" />);
+    await openSection(noRecap, "plan");
+    expect(noRecap.root.findAllByProps({ testID: "note-regenerate-plan-button" })).toHaveLength(0);
+    expect(noRecap.root.findByProps({ testID: "note-section-no-recap" })).toBeTruthy();
+  });
+
+  it("opens a section focused with Done and Next section, and marks filled rows", async () => {
+    hookState.manualNote.data = makeNote({ sections: { ...draftSections, plan: "" } });
+    const renderer = await render(<ManualSoapComposerScreen initialPatientId="patient-1" initialSessionId="session-1" />);
+    expect(renderer.root.findByProps({ testID: "note-subjective-status" }).props.children).toContain("Filled");
+    expect(renderer.root.findByProps({ testID: "note-plan-status" }).props.children).toBe("Empty");
+    const input = await openSection(renderer, "subjective");
+    expect(input.props.autoFocus).toBe(true);
+    await act(async () => renderer.root.findByProps({ testID: "note-section-next-button" }).props.onPress());
+    expect(renderer.root.findByProps({ testID: "note-objective-editor" })).toBeTruthy();
+    await act(async () => renderer.root.findByProps({ testID: "note-section-done-button" }).props.onPress());
+    expect(renderer.root.findByProps({ testID: "note-review-stage" })).toBeTruthy();
+  });
+
+  it("names the section with blanks and opens it with the first blank selected", async () => {
+    hookState.manualNote.data = makeNote({ sections: { ...draftSections, objective: "- KOOS: ___\n- ROM: ___" } });
+    const renderer = await render(<ManualSoapComposerScreen initialPatientId="patient-1" initialSessionId="session-1" />);
+    expect(text(renderer.toJSON())).toContain("Objective has 2 blanks.");
+    await act(async () => renderer.root.findByProps({ testID: "note-go-to-blank-button" }).props.onPress());
+    const input = renderer.root.findByProps({ testID: "note-objective-input" });
+    expect(input.props.selection).toEqual({ start: 8, end: 11 });
+  });
+
+  it("leaves a manually started note straight from the review step", async () => {
+    const onBack = vi.fn();
+    const renderer = await render(
+      <ManualSoapComposerScreen initialPatientId="patient-1" initialEntryMode="review" initialSource="manual" onBack={onBack} />,
+    );
+    await act(async () => renderer.root.findByProps({ testID: "note-back-button" }).props.onPress());
+    expect(onBack).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves a finalized note straight from the finish step without passing the draft step", async () => {
+    hookState.manualNote.data = makeNote({ noteStatus: "finalized" });
+    const onBack = vi.fn();
+    const renderer = await render(
+      <ManualSoapComposerScreen initialPatientId="patient-1" initialSessionId="session-1" initialEntryMode="finish" onBack={onBack} />,
+    );
+    await act(async () => renderer.root.findByProps({ testID: "note-back-button" }).props.onPress());
     expect(onBack).toHaveBeenCalledTimes(1);
   });
 
@@ -432,12 +526,6 @@ describe("ManualSoapComposerScreen guided workflow", () => {
     await act(async () => {
       expect(dispatchHardwareBack()).toBe(true);
     });
-    expect(renderer.root.findByProps({ testID: "note-capture-stage" })).toBeTruthy();
-    expect(onBack).not.toHaveBeenCalled();
-
-    await act(async () => {
-      expect(dispatchHardwareBack()).toBe(true);
-    });
     expect(onBack).toHaveBeenCalledTimes(1);
   });
 
@@ -479,12 +567,6 @@ describe("ManualSoapComposerScreen guided workflow", () => {
     await act(async () => {
       expect(dispatchHardwareBack()).toBe(true);
     });
-    expect(renderer.root.findByProps({ testID: "note-capture-stage" })).toBeTruthy();
-    expect(onBack).not.toHaveBeenCalled();
-
-    await act(async () => {
-      expect(dispatchHardwareBack()).toBe(true);
-    });
     expect(renderer.root.findByProps({ testID: "note-cancel-discard-summary-button" })).toBeTruthy();
     expect(onBack).not.toHaveBeenCalled();
 
@@ -497,9 +579,6 @@ describe("ManualSoapComposerScreen guided workflow", () => {
 
     await act(async () => {
       renderer.root.findByProps({ testID: "note-stage-review-button" }).props.onPress();
-    });
-    await act(async () => {
-      expect(dispatchHardwareBack()).toBe(true);
     });
     await act(async () => {
       expect(dispatchHardwareBack()).toBe(true);
@@ -599,15 +678,34 @@ describe("ManualSoapComposerScreen guided workflow", () => {
     await act(async () => renderer.root.findByProps({ testID: "note-plan-row" }).props.onPress());
     await act(async () => renderer.root.findByProps({ testID: "note-hint-input" }).props.onChangeText("Mention gait"));
     await act(async () => renderer.root.findByProps({ testID: "note-regenerate-plan-button" }).props.onPress());
+    await act(async () => renderer.root.findByProps({ testID: "note-regenerate-replace-button" }).props.onPress());
     expect(renderer.root.findByProps({ testID: "note-plan-editor" })).toBeTruthy();
     expect(text(renderer.toJSON())).toMatch(/Use a visit recap to replace\s+Plan\s+only\./);
     expect(hookState.regenerateSoapSection.regenerateSoapSection).toHaveBeenCalledWith(expect.objectContaining({ section: "plan", hint: "Mention gait" }));
   });
 
+  it("asks before regenerate replaces typed text, keeps it on Keep mine, and offers Undo after Replace", async () => {
+    hookState.manualNote.data = makeNote();
+    const renderer = await render(<ManualSoapComposerScreen initialPatientId="patient-1" initialSessionId="session-1" initialTranscriptText="Walking with less pain." />);
+    await openSection(renderer, "plan");
+    await act(async () => renderer.root.findByProps({ testID: "note-regenerate-plan-button" }).props.onPress());
+    expect(hookState.regenerateSoapSection.regenerateSoapSection).not.toHaveBeenCalled();
+    expect(text(renderer.toJSON())).toContain("Replace what you wrote in");
+    await act(async () => renderer.root.findByProps({ testID: "note-regenerate-keep-button" }).props.onPress());
+    expect(renderer.root.findAllByProps({ testID: "note-regenerate-confirm-card" })).toHaveLength(0);
+    expect(renderer.root.findByProps({ testID: "note-plan-input" }).props.value).toBe("Continue progressive loading");
+
+    await act(async () => renderer.root.findByProps({ testID: "note-regenerate-plan-button" }).props.onPress());
+    await act(async () => renderer.root.findByProps({ testID: "note-regenerate-replace-button" }).props.onPress());
+    expect(renderer.root.findByProps({ testID: "note-plan-input" }).props.value).toBe("Regenerated plan");
+    await act(async () => renderer.root.findByProps({ testID: "note-regenerate-undo-button" }).props.onPress());
+    expect(renderer.root.findByProps({ testID: "note-plan-input" }).props.value).toBe("Continue progressive loading");
+  });
+
   it("saves local edits before regenerating another section", async () => {
     hookState.manualNote.data = makeNote();
     const renderer = await render(
-      <ManualSoapComposerScreen initialPatientId="patient-1" initialSessionId="session-1" />,
+      <ManualSoapComposerScreen initialPatientId="patient-1" initialSessionId="session-1" initialTranscriptText="Recap." />,
     );
 
     const subjectiveInput = await openSection(renderer, "subjective");
@@ -620,6 +718,9 @@ describe("ManualSoapComposerScreen guided workflow", () => {
     });
     await act(async () => {
       renderer.root.findByProps({ testID: "note-regenerate-plan-button" }).props.onPress();
+    });
+    await act(async () => {
+      renderer.root.findByProps({ testID: "note-regenerate-replace-button" }).props.onPress();
     });
 
     expect(hookState.saveManualNote.saveManualNote).toHaveBeenCalledWith(expect.objectContaining({
@@ -659,9 +760,35 @@ describe("ManualSoapComposerScreen guided workflow", () => {
     });
 
     expect(getQueuedChanges()).toEqual([expect.objectContaining({ type: "noteEdit", sessionId: "session-1" })]);
-    expect(renderer.root.findByProps({ testID: "note-review-stage" })).toBeTruthy();
-    expect(() => renderer.root.findByProps({ testID: "note-final-review-stage" })).toThrow();
+    // With no connection the Finish step still opens; Finalize waits and says why.
+    expect(renderer.root.findByProps({ testID: "note-final-review-stage" })).toBeTruthy();
+    expect(renderer.root.findByProps({ testID: "note-finalize-needs-connection" })).toBeTruthy();
+    expect(renderer.root.findByProps({ testID: "note-finalize-action-button" }).props.disabled).toBe(true);
+    expect(text(renderer.toJSON())).toContain("Waiting to send");
     expect(hookState.generatePatientSummary.generatePatientSummary).not.toHaveBeenCalled();
+  });
+
+  it("opens the last step and queues the edit when the phone has no connection", async () => {
+    connectivity.online = false;
+    try {
+      hookState.manualNote.data = makeNote();
+      const renderer = await render(
+        <ManualSoapComposerScreen initialPatientId="patient-1" initialSessionId="session-1" />,
+      );
+
+      await act(async () => {
+        renderer.root.findByProps({ testID: "note-continue-final-review-button" }).props.onPress();
+      });
+
+      expect(hookState.saveManualNote.saveManualNote).not.toHaveBeenCalled();
+      expect(getQueuedChanges()).toEqual([expect.objectContaining({ type: "noteEdit", sessionId: "session-1" })]);
+      expect(renderer.root.findByProps({ testID: "note-final-review-stage" })).toBeTruthy();
+      expect(text(renderer.toJSON())).toContain("Saved offline. Will sync when online.");
+      expect(text(renderer.toJSON())).toContain("Waiting to send");
+      expect(renderer.root.findByProps({ testID: "note-finalize-action-button" }).props.disabled).toBe(true);
+    } finally {
+      connectivity.online = true;
+    }
   });
 
   it("starts a routed template note in review without an in-page template library", async () => {
@@ -683,6 +810,7 @@ describe("ManualSoapComposerScreen guided workflow", () => {
           sourceSessionId: "session-finalized",
           selectedSections: ["priorPlan", "carryForwardContext"],
           priorPlan: "Continue progressive loading.",
+          priorAssessment: "Improving, tendinopathy settling.",
           carryForwardContext: "Review tolerance after the last visit.",
           sourceSessionDate: "2026-04-17T12:34:56.000Z",
         }}
@@ -692,6 +820,9 @@ describe("ManualSoapComposerScreen guided workflow", () => {
 
     const subjectiveInput = await openSection(renderer, "subjective");
     expect(subjectiveInput.props.value).toBe("Review tolerance after the last visit.");
+    await returnToReview(renderer);
+    const assessmentInput = await openSection(renderer, "assessment");
+    expect(assessmentInput.props.value).toBe("Improving, tendinopathy settling.");
     await returnToReview(renderer);
     const planInput = await openSection(renderer, "plan");
     expect(planInput.props.value).toBe("Continue progressive loading.");
@@ -707,7 +838,7 @@ describe("ManualSoapComposerScreen guided workflow", () => {
         sections: {
           subjective: "Review tolerance after the last visit.",
           objective: null,
-          assessment: null,
+          assessment: "Improving, tendinopathy settling.",
           plan: "Continue progressive loading.",
         },
         templateKey: null,
@@ -793,7 +924,7 @@ describe("ManualSoapComposerScreen guided workflow", () => {
   it("clears generated-summary feedback when the summary becomes dirty", async () => {
     hookState.manualNote.data = makeNote();
     const renderer = await render(
-      <ManualSoapComposerScreen initialPatientId="patient-1" initialSessionId="session-1" />,
+      <ManualSoapComposerScreen initialPatientId="patient-1" initialSessionId="session-1" initialTranscriptText="Recap." />,
     );
 
     await act(async () => renderer.root.findByProps({ testID: "note-continue-final-review-button" }).props.onPress());
@@ -904,7 +1035,7 @@ describe("ManualSoapComposerScreen guided workflow", () => {
   it("generates a summary, finalizes before exporting, and can reopen", async () => {
     hookState.manualNote.data = makeNote();
     const onOpenExportShare = vi.fn();
-    const renderer = await render(<ManualSoapComposerScreen initialPatientId="patient-1" initialSessionId="session-1" onOpenExportShare={onOpenExportShare} />);
+    const renderer = await render(<ManualSoapComposerScreen initialPatientId="patient-1" initialSessionId="session-1" initialTranscriptText="Recap." onOpenExportShare={onOpenExportShare} />);
     await act(async () => renderer.root.findByProps({ testID: "note-continue-final-review-button" }).props.onPress());
     expect(hookState.generatePatientSummary.generatePatientSummary).toHaveBeenCalledTimes(1);
     expect(renderer.root.findByProps({ testID: "note-final-review-stage" })).toBeTruthy();
@@ -928,8 +1059,9 @@ describe("ManualSoapComposerScreen guided workflow", () => {
     await act(async () => renderer.root.findByProps({ testID: "note-back-button" }).props.onPress());
     await act(async () => renderer.root.findByProps({ testID: "note-continue-final-review-button" }).props.onPress());
     expect(getQueuedChanges()).toEqual([expect.objectContaining({ type: "noteCreate", patientId: "patient-1" })]);
-    expect(renderer.root.findByProps({ testID: "note-review-stage" })).toBeTruthy();
-    expect(() => renderer.root.findByProps({ testID: "note-final-review-stage" })).toThrow();
-    expect(text(renderer.toJSON())).toContain("Saved offline. Will sync when online.");
+    expect(renderer.root.findByProps({ testID: "note-final-review-stage" })).toBeTruthy();
+    expect(renderer.root.findByProps({ testID: "note-finalize-action-button" }).props.disabled).toBe(true);
+    expect(text(renderer.toJSON())).toContain("Finalize needs a connection.");
+    expect(text(renderer.toJSON())).toContain("Waiting to send");
   });
 });

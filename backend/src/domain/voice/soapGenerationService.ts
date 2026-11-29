@@ -9,6 +9,7 @@ import {
 import { runWithRepairLoop } from "./withRepairLoop.js";
 import type {
   ClinicalNoteProvider,
+  GenerateSoapInput,
   SoapNoteDraft,
 } from "./providers/providerTypes.js";
 import {
@@ -96,15 +97,13 @@ function buildRegeneratedSection(input: {
 async function listPriorNotes(
   clinicId: string,
   patientId: string,
-  sessionId: string,
+  sessionId?: string,
 ): Promise<PriorNoteContext[]> {
   return prisma.progressNote.findMany({
     where: {
       clinicId,
       patientId,
-      sessionId: {
-        not: sessionId,
-      },
+      ...(sessionId ? { sessionId: { not: sessionId } } : {}),
     },
     orderBy: {
       updatedAt: "desc",
@@ -117,6 +116,48 @@ async function listPriorNotes(
     },
     take: 3,
   });
+}
+
+export type PatientDemographics = NonNullable<GenerateSoapInput["patientDemographics"]>;
+
+export function ageOn(dateOfBirth: Date, today: Date): number {
+  let age = today.getUTCFullYear() - dateOfBirth.getUTCFullYear();
+  const birthdayPassed =
+    today.getUTCMonth() > dateOfBirth.getUTCMonth() ||
+    (today.getUTCMonth() === dateOfBirth.getUTCMonth() && today.getUTCDate() >= dateOfBirth.getUTCDate());
+  if (!birthdayPassed) age -= 1;
+  return age;
+}
+
+/** Age, sex and known conditions: what a colleague would want before reading the recap. */
+export async function loadPatientDemographics(
+  clinicId: string,
+  patientId: string,
+  today: Date = new Date(),
+): Promise<PatientDemographics | undefined> {
+  let patient;
+  try {
+    patient = await prisma.patient.findFirst({
+      where: { id: patientId, clinicId },
+      select: { dateOfBirth: true, sex: true, conditionTags: true },
+    });
+  } catch {
+    // Context improves the draft but is never worth failing it for.
+    return undefined;
+  }
+  if (!patient) return undefined;
+
+  const demographics: PatientDemographics = {};
+  if (patient.dateOfBirth) {
+    const age = ageOn(patient.dateOfBirth, today);
+    if (age >= 0 && age < 130) demographics.age = age;
+  }
+  if (patient.sex && patient.sex !== "prefer_not_to_say") demographics.sex = patient.sex;
+  const tags = Array.isArray(patient.conditionTags)
+    ? patient.conditionTags.filter((tag): tag is string => typeof tag === "string" && tag.trim() !== "")
+    : [];
+  if (tags.length > 0) demographics.conditionTags = tags;
+  return Object.keys(demographics).length > 0 ? demographics : undefined;
 }
 
 export interface GenerateSoapDraftOptions {
@@ -132,15 +173,15 @@ export interface GenerateSoapDraftOptions {
 export async function generateSoapDraft(input: GenerateSoapDraftOptions) {
   const priorNotes =
     input.priorNotes ??
-    (input.sessionId
-      ? await listPriorNotes(input.clinicId, input.patientId, input.sessionId)
-      : []);
+    (input.sessionId ? await listPriorNotes(input.clinicId, input.patientId, input.sessionId) : []);
 
   // If a ClinicalNoteProvider is injected, use it instead of the deterministic builder
   if (input.provider) {
+    const patientDemographics = await loadPatientDemographics(input.clinicId, input.patientId);
     const generateFn = async () => {
       const draft = await input.provider!.generateSoapDraft({
         transcript: input.transcriptText,
+        ...(patientDemographics ? { patientDemographics } : {}),
         priorNotes: priorNotes.map((n) => ({
           subjective: n.subjective,
           objective: n.objective,
@@ -271,22 +312,44 @@ export async function regenerateSoapSection(input: {
     plan: string;
   };
   hint?: string;
+  provider?: ClinicalNoteProvider | undefined;
 }) {
-  const priorNotes =
-    input.sessionId
-      ? await listPriorNotes(input.clinicId, input.patientId, input.sessionId)
-      : [];
-  const nextSections = {
-    ...input.currentSections,
-    [input.targetSection]: buildRegeneratedSection({
-      section: input.targetSection,
-      transcriptText: input.transcriptText,
-      priorSummary: summarizePriorNotes(priorNotes),
-      ...(input.hint ? { hint: input.hint } : {}),
-    }),
+  const priorNotes = input.sessionId
+    ? await listPriorNotes(input.clinicId, input.patientId, input.sessionId)
+    : [];
+
+  const buildNextSections = async () => {
+    if (!input.provider) {
+      return {
+        ...input.currentSections,
+        [input.targetSection]: buildRegeneratedSection({
+          section: input.targetSection,
+          transcriptText: input.transcriptText,
+          priorSummary: summarizePriorNotes(priorNotes),
+          ...(input.hint ? { hint: input.hint } : {}),
+        }),
+      };
+    }
+    const patientDemographics = await loadPatientDemographics(input.clinicId, input.patientId);
+    const draft = await input.provider.generateSoapDraft({
+      transcript: input.transcriptText,
+      ...(patientDemographics ? { patientDemographics } : {}),
+      priorNotes,
+      regenerate: {
+        section: input.targetSection,
+        currentSections: input.currentSections,
+        ...(input.hint ? { hint: input.hint } : {}),
+      },
+    });
+    // Only the requested section changes; the clinician's other edits stay.
+    return {
+      ...input.currentSections,
+      [input.targetSection]: normalizeSoapDraftToSections(draft)[input.targetSection],
+    };
   };
+
   const validatedSections = await runWithRepairLoop(
-    async () => nextSections,
+    buildNextSections,
     regeneratedSoapSectionsSchema,
     "soap",
   );
@@ -340,8 +403,15 @@ export async function runSoapGeneration(
       throw new Error("SOAP generation requires a transcript");
     }
 
+    const [patientDemographics, priorNotes] = await Promise.all([
+      loadPatientDemographics(clinicId, job.patientId),
+      // Context improves the draft but is never worth failing it for.
+      listPriorNotes(clinicId, job.patientId, job.sessionId ?? undefined).catch(() => []),
+    ]);
     const draft = await provider.generateSoapDraft({
       transcript: job.transcript.text,
+      ...(patientDemographics ? { patientDemographics } : {}),
+      priorNotes,
     });
     const validatedDraft = generatedSoapSectionsSchema.parse(
       normalizeSoapDraftToSections(draft),

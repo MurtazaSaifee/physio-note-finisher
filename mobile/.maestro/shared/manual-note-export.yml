@@ -16,8 +16,6 @@ appId: ${APP_ID}
 - tapOn:
     id: start-session-write-manually-button
 - tapOn:
-    id: note-start-manual-button
-- tapOn:
     id: note-subjective-row
 - tapOn:
     id: note-subjective-input
@@ -31,18 +29,18 @@ appId: ${APP_ID}
 - inputText: Continue core stability programme, review in one week
 - tapOn:
     id: note-back-button
+- runFlow: dismiss-debug-toast.yml
 - tapOn:
     id: note-continue-final-review-button
-- extendedWaitUntil:
-    visible:
-      id: note-finalize-action-button
-    timeout: 30000
+- runFlow: dismiss-debug-toast.yml
 - tapOn:
     id: note-finalize-action-button
 - tapOn:
     id: note-confirm-action-button
+# The Finalize bar goes away once the note is locked.
 - extendedWaitUntil:
-    visible: Note finalized.
+    notVisible:
+      id: note-finalize-action-button
     timeout: 20000
 - scrollUntilVisible:
     element:

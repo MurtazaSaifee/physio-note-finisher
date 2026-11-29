@@ -16,6 +16,7 @@ import {
 } from "../middleware/common.js";
 import { createAuthRateLimitMiddleware } from "../middleware/rateLimit.js";
 import { requirePatientAiConsent } from "../middleware/requirePatientAiConsent.js";
+import { enforceClinicAiQuota } from "../middleware/clinicQuota.js";
 
 async function authorizeSoapGenerationAccess(
   request: FastifyRequest,
@@ -55,6 +56,9 @@ export function registerSoapGenerationRoutes(
       ) {
         return;
       }
+      if (!(await enforceClinicAiQuota(authenticated.auth.clinicId, "text", reply))) {
+        return;
+      }
       const data = await generateSoapDraft({
         clinicId: authenticated.auth.clinicId,
         patientId: body.data.patientId,
@@ -88,6 +92,9 @@ export function registerSoapGenerationRoutes(
       ) {
         return;
       }
+      if (!(await enforceClinicAiQuota(authenticated.auth.clinicId, "text", reply))) {
+        return;
+      }
       const note = await getManualNote({
         clinicId: authenticated.auth.clinicId,
         patientId: body.data.patientId,
@@ -107,6 +114,7 @@ export function registerSoapGenerationRoutes(
           plan: note.sections.plan ?? "",
         },
         ...(body.data.hint ? { hint: body.data.hint } : {}),
+        provider,
       });
 
       await createAuditEvent({

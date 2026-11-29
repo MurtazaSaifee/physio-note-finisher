@@ -550,6 +550,7 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: meridian.color.background,
     padding: meridian.spacing.md,
+    paddingHorizontal: meridian.spacing.lg,
     gap: meridian.spacing.md,
   },
   headerRow: {

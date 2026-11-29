@@ -1,6 +1,8 @@
 import type { VoiceTranscriptPayload } from "../../../../shared/contracts/voice.js";
 import type { SttProvider } from "./providers/providerTypes.js";
-import { getObject } from "../../infrastructure/s3/s3Client.js";
+import { deleteObject, getObject } from "../../infrastructure/s3/s3Client.js";
+import { createLogger } from "../../observability/logger.js";
+import { checkAudioLimits } from "./audioLimits.js";
 import {
   getVoiceJobStatus,
   markVoiceJobFailed,
@@ -10,6 +12,8 @@ import {
   type VoiceJobRecord,
   type VoiceJobStore,
 } from "./voiceJobService.js";
+
+const logger = createLogger({ component: "transcriptionService" });
 
 function isStrictVoiceRuntime(): boolean {
   return process.env.APP_ENV === "staging" || process.env.APP_ENV === "production";
@@ -71,9 +75,26 @@ export async function runTranscription(
     // Download audio from storage (S3 or local)
     const audioBuffer = await getObject(job.storageKey);
 
-    // Call STT provider
-    const transcribeOptions = typeof job.durationSeconds === "number"
-      ? { audioDurationSeconds: job.durationSeconds }
+    // Speech-to-text is billed by audio length, and the length the phone
+    // reports is not proof. Refuse anything longer or larger than allowed
+    // before it costs anything, and delete it.
+    const audioCheck = checkAudioLimits(audioBuffer, job.durationSeconds);
+    if (!audioCheck.ok) {
+      logger.warn("voice.transcription.audio_rejected", {
+        jobId,
+        clinicId,
+        sizeBytes: audioBuffer.length,
+        reason: audioCheck.reason,
+      });
+      await deleteObject(job.storageKey).catch(() => undefined);
+      return markVoiceJobFailed(store, jobId, clinicId, audioCheck.reason);
+    }
+
+    // Call STT provider. The measured length (when the format has one)
+    // decides between the short sync API and the batch API.
+    const audioSeconds = audioCheck.measuredSeconds ?? job.durationSeconds;
+    const transcribeOptions = typeof audioSeconds === "number"
+      ? { audioDurationSeconds: Math.floor(audioSeconds) }
       : {};
     const result = await sttProvider.transcribe(audioBuffer, transcribeOptions);
     if (!result.transcript.trim()) {

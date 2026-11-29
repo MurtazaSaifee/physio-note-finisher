@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   BackHandler,
   Keyboard,
@@ -46,8 +46,12 @@ import {
   findDraftByIdPrefix,
   clearDraft,
   saveQueuedChange,
+  getQueuedChanges,
+  subscribeQueueChanges,
   removeQueuedNoteEditsForSession,
 } from "../../offline/storage/queueStore";
+import { getConnectivityState } from "../../offline/services/connectivity";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { MeridianScreenHeader } from "../../ui/meridian/ScreenHeader";
 import { getUserSafeErrorMessage } from "../../ui/userFacingErrors";
 
@@ -101,7 +105,8 @@ type ComposerStage = "capture" | "review" | "finish";
 type SoapSectionKey = keyof SoapDraft;
 type DraftSaveOutcome = "saved" | "queued" | "failed";
 
-const DEFAULT_VISIT_TYPE = "manual SOAP note";
+const DEFAULT_VISIT_TYPE = "Treatment session";
+const SOAP_SECTION_KEYS: SoapSectionKey[] = ["subjective", "objective", "assessment", "plan"];
 
 const SOAP_SECTION_META: Record<SoapSectionKey, { badge: string; title: string; placeholder: string }> = {
   subjective: {
@@ -149,12 +154,17 @@ function isOfflineLikeError(error: unknown): boolean {
   );
 }
 
-async function isOnlineForSave(): Promise<boolean> {
-  if (process.env.NODE_ENV === "test") {
-    return true;
-  }
+function hasQueuedWorkForThisNote(sessionId: string, draftStorageId: string): boolean {
+  return getQueuedChanges().some(
+    (change) =>
+      (change.type === "noteEdit" && Boolean(sessionId) && change.sessionId === sessionId) ||
+      (change.type === "noteCreate" && change.draftId === draftStorageId),
+  );
+}
 
-  const { getConnectivityState } = await import("../../offline/services/connectivity");
+// A static import: a dynamic one makes the dev build ask Metro for the module,
+// which fails with no connection and left Continue unable to queue the note.
+function isOnlineForSave(): boolean {
   return getConnectivityState();
 }
 
@@ -189,7 +199,7 @@ function draftFromCopyForwardScaffold(scaffold: CopyForwardScaffold): SoapDraft 
   return {
     subjective: scaffold.carryForwardContext ?? "",
     objective: "",
-    assessment: "",
+    assessment: scaffold.priorAssessment ?? "",
     plan: scaffold.priorPlan ?? "",
   };
 }
@@ -271,32 +281,40 @@ export function formatTemplateProvenanceLabel(
   return "No template applied";
 }
 
-function statusLabel(status?: NoteStatus): string {
-  if (status === "finalized") {
-    return "Finalized";
-  }
-
-  if (status === "reopened") {
-    return "Reopened";
-  }
-
-  return "Draft";
+/** Lines still holding an AI checklist blank ("- Item: ___"). */
+export function countUnfilledBlanks(draft: SoapDraft): number {
+  return (Object.values(draft) as string[])
+    .flatMap((section) => (section ?? "").split("\n"))
+    .filter((line) => /_{3,}/.test(line)).length;
 }
 
-function noteProgressLabel(status: NoteStatus, hasDraftContent: boolean): string {
-  if (status === "finalized") {
-    return "Finalized note";
-  }
+function blankCount(text: string): number {
+  return text.split("\n").filter((line) => /_{3,}/.test(line)).length;
+}
 
-  if (status === "reopened") {
-    return "Reopened draft";
+/** The first section holding a blank, with a count, e.g. { section: "objective", count: 2 }. */
+function firstBlankSection(draft: SoapDraft): { section: SoapSectionKey; count: number } | null {
+  for (const section of SOAP_SECTION_KEYS) {
+    const count = blankCount(draft[section] ?? "");
+    if (count > 0) return { section, count };
   }
+  return null;
+}
 
-  if (hasDraftContent) {
-    return "Draft in progress";
-  }
+function blankLocation(draft: SoapDraft): string {
+  const found = firstBlankSection(draft);
+  if (!found) return "";
+  const title = SOAP_SECTION_META[found.section].title;
+  return `${title} has ${found.count === 1 ? "1 blank" : `${found.count} blanks`}.`;
+}
 
-  return "Not started";
+function firstBlankRange(text: string): { start: number; end: number } | undefined {
+  const match = /_{3,}/.exec(text);
+  return match ? { start: match.index, end: match.index + match[0].length } : undefined;
+}
+
+function blankGuidance(count: number): string {
+  return `Fill in or delete ${count === 1 ? "the 1 item" : `the ${count} items`} marked ___ before finalizing.`;
 }
 
 function hasSectionContent(sections?: SoapSections | null): boolean {
@@ -350,6 +368,8 @@ function SoapSectionRow({
 }): React.JSX.Element {
   const meta = SOAP_SECTION_META[section];
   const preview = value.trim() || meta.placeholder;
+  const blanks = blankCount(value);
+  const mark = blanks > 0 ? `${blanks === 1 ? "1 blank" : `${blanks} blanks`}` : value.trim() ? "\u2713 Filled" : "Empty";
 
   return (
     <Pressable
@@ -371,6 +391,7 @@ function SoapSectionRow({
       <View style={styles.soapSectionRowCopy}>
         <Text style={styles.sectionCardTitle}>{meta.title}</Text>
         <Text numberOfLines={1} style={styles.soapSectionPreview}>{preview}</Text>
+        <Text style={blanks > 0 ? styles.rowMarkBlank : styles.rowMark} testID={`note-${section}-status`}>{mark}</Text>
       </View>
       <Text style={styles.soapSectionChevron}>›</Text>
     </Pressable>
@@ -394,6 +415,7 @@ export function ManualSoapComposerScreen({
   onOpenExportShare,
   onViewHistory,
 }: ManualSoapComposerScreenProps): React.JSX.Element {
+  const insets = useSafeAreaInsets();
   const [selectedPatientId, setSelectedPatientId] = useState(() => initialPatientId.trim());
   const [patientSearch, setPatientSearch] = useState("");
   const [noteSessionId, setNoteSessionId] = useState(() => initialSessionId.trim());
@@ -421,6 +443,14 @@ export function ManualSoapComposerScreen({
   const [composerStage, setComposerStage] = useState<ComposerStage>(initialEntryMode);
   const [hasStartedNote, setHasStartedNote] = useState(initialEntryMode !== "capture");
   const [activeSection, setActiveSection] = useState<SoapSectionKey | null>(null);
+  const [blankSelection, setBlankSelection] = useState<{ start: number; end: number } | undefined>(undefined);
+  const [isRegenerateConfirmVisible, setIsRegenerateConfirmVisible] = useState(false);
+  const [regenerateUndo, setRegenerateUndo] = useState<{ section: SoapSectionKey; text: string } | null>(null);
+  useEffect(() => {
+    if (!activeSection) setBlankSelection(undefined);
+    setIsRegenerateConfirmVisible(false);
+    setRegenerateUndo(null);
+  }, [activeSection]);
 
   const patientListQuery = usePatientList({ query: patientSearch });
   const selectedPatientProfileQuery = usePatientProfile(selectedPatientId);
@@ -453,7 +483,7 @@ export function ManualSoapComposerScreen({
   const selectedTemplateKey = noteMeta.selectedTemplateKey;
   const returnsToProfileOnReviewBack =
     initialEntryMode === "review" &&
-    Boolean(initialSessionId.trim()) &&
+    (Boolean(initialSessionId.trim()) || initialSource === "manual") &&
     !initialTemplateKey &&
     !copyForwardScaffold;
   const draftStorageId =
@@ -676,10 +706,18 @@ export function ManualSoapComposerScreen({
   const showPatientSetup = !initialPatientId.trim();
 
   const canEdit = Boolean(selectedPatientId) && noteStatus !== "finalized";
+  const unfilledBlanks = countUnfilledBlanks(draft);
+  const isWaitingToSend = useSyncExternalStore(
+    subscribeQueueChanges,
+    () => hasQueuedWorkForThisNote(noteSessionId, draftStorageId),
+    () => false,
+  );
   const canFinalize =
     Boolean(selectedPatientId) &&
     Boolean(noteSessionId) &&
-    noteStatus !== "finalized";
+    !isWaitingToSend &&
+    noteStatus !== "finalized" &&
+    unfilledBlanks === 0;
   const canReopen =
     Boolean(selectedPatientId) &&
     Boolean(noteSessionId) &&
@@ -816,7 +854,7 @@ export function ManualSoapComposerScreen({
         }
       }
 
-      if (await isOnlineForSave()) {
+      if (isOnlineForSave()) {
         try {
           const saved = await saveManualNote.saveManualNote({
             patientId: selectedPatientId,
@@ -932,6 +970,7 @@ export function ManualSoapComposerScreen({
       });
       setDraft(draftFromSections(created.sections));
       safelyClearDraft(created.sessionId);
+      setFeedbackMessage("");
       return created.sessionId;
     } catch (error) {
       if (isOfflineLikeError(error)) {
@@ -1028,6 +1067,7 @@ export function ManualSoapComposerScreen({
 
     setFeedbackTone("success");
     setFeedbackMessage(`Regenerating ${section}...`);
+    const previousText = draft[section];
     try {
       const regenerated = await regenerateSoapSection.regenerateSoapSection({
         patientId: selectedPatientId,
@@ -1037,6 +1077,7 @@ export function ManualSoapComposerScreen({
         ...(regenerationHint.trim() ? { hint: regenerationHint.trim() } : {}),
       });
       setDraft(draftFromGeneratedSections(regenerated.sections));
+      setRegenerateUndo(previousText.trim() ? { section, text: previousText } : null);
       setFeedbackTone("success");
       setFeedbackMessage(`${section} regenerated.`);
     } catch {
@@ -1067,9 +1108,13 @@ export function ManualSoapComposerScreen({
       setIsPatientSummaryDirty(false);
       setFeedbackTone("success");
       setFeedbackMessage("Summary generated.");
-    } catch {
+    } catch (error) {
       setFeedbackTone("error");
-      setFeedbackMessage("Could not generate summary. Try again.");
+      setFeedbackMessage(
+        error instanceof Error && error.message === "patient_consent_required"
+          ? "Recording consent is not on file for this patient, so AI cannot write the summary. Type it, or confirm consent."
+          : "Could not reach the AI service. You can type the summary and finalize.",
+      );
     }
   }
 
@@ -1178,13 +1223,14 @@ export function ManualSoapComposerScreen({
       return;
     }
 
-    if (composerStage === "finish") {
+    if (composerStage === "finish" && noteStatus !== "finalized") {
       setComposerStage("review");
       return;
     }
 
-    if (composerStage === "review") {
-      if (!returnsToProfileOnReviewBack) {
+    if (composerStage === "review" || composerStage === "finish") {
+      // Once the note exists, Back leaves it; never land on "Create this note".
+      if (!returnsToProfileOnReviewBack && !noteSessionId && noteStatus !== "finalized") {
         setComposerStage("capture");
         return;
       }
@@ -1213,6 +1259,28 @@ export function ManualSoapComposerScreen({
     return () => subscription?.remove();
   }, [activeSection, composerStage, isPatientSummaryDirty, onBack, savePatientSummary.isPending]);
 
+  function handleGoToBlank(): void {
+    const target = firstBlankSection(draft);
+    if (!target) return;
+    setComposerStage("review");
+    setBlankSelection(firstBlankRange(draft[target.section]));
+    setActiveSection(target.section);
+  }
+
+  function handleDoneSection(): void {
+    Keyboard.dismiss();
+    setActiveSection(null);
+  }
+
+  function handleNextSection(): void {
+    if (!activeSection) return;
+    const next = SOAP_SECTION_KEYS[SOAP_SECTION_KEYS.indexOf(activeSection) + 1];
+    if (next) {
+      setBlankSelection(undefined);
+      setActiveSection(next);
+    }
+  }
+
   async function handleContinueToFinalReview(): Promise<void> {
     if (!selectedPatientId || isBusy) {
       return;
@@ -1225,7 +1293,14 @@ export function ManualSoapComposerScreen({
     }
 
     if (noteSessionId) {
-      if (await handleSaveDraft() !== "saved") {
+      const saveResult = await handleSaveDraft();
+      if (saveResult === "queued") {
+        // No connection: the note is safe on this phone. Open the last step;
+        // Finalize waits for a connection and says so.
+        setComposerStage("finish");
+        return;
+      }
+      if (saveResult !== "saved") {
         return;
       }
       setComposerStage("finish");
@@ -1239,23 +1314,39 @@ export function ManualSoapComposerScreen({
         setFeedbackMessage("");
         return;
       }
-      await handleGeneratePatientSummary(noteSessionId);
+      if (transcriptText.trim()) {
+        await handleGeneratePatientSummary(noteSessionId);
+      }
       return;
     }
 
     const createdSessionId = await ensureSessionExists();
     if (!createdSessionId) {
+      if (hasQueuedWorkForThisNote("", draftStorageId)) {
+        setComposerStage("finish");
+      }
       return;
     }
     setComposerStage("finish");
-    await handleGeneratePatientSummary(createdSessionId);
+    if (transcriptText.trim()) {
+      await handleGeneratePatientSummary(createdSessionId);
+    }
   }
 
   const activeSectionMeta = activeSection ? SOAP_SECTION_META[activeSection] : null;
-  const noteStatusLabel =
-    noteStatus === "finalized" || noteStatus === "reopened" || hasStartedNote
-      ? statusLabel(noteStatus)
-      : "Not started";
+  // One pill per note, in words: where the note lives and what state it is in.
+  const notePill: { status: StatusPillType; label: string } =
+    noteStatus === "finalized"
+      ? { status: "finalized", label: "Finalized" }
+      : isWaitingToSend
+        ? { status: "draft", label: "Waiting to send" }
+        : !hasStartedNote && !draftHasContent
+          ? { status: "neutral", label: "Not started" }
+          : !noteSessionId
+            ? { status: "draft", label: "Saved on this phone" }
+            : noteStatus === "reopened"
+              ? { status: "reopened", label: "Reopened" }
+              : { status: "saved", label: "Saved" };
   const screenTitle = composerStage === "capture"
     ? "New SOAP note"
     : composerStage === "review"
@@ -1295,7 +1386,6 @@ export function ManualSoapComposerScreen({
             <Text style={styles.contextLabel}>Patient</Text>
             <Text style={styles.contextValue}>{selectedPatient.fullName}</Text>
           </View>
-          <Text style={styles.contextMeta}>{noteProgressLabel(noteStatus, hasStartedNote)}</Text>
         </View>
       ) : null}
 
@@ -1343,8 +1433,8 @@ export function ManualSoapComposerScreen({
             {composerStage === "capture" ? "Step 1 of 3" : composerStage === "review" ? "Step 2 of 3" : "Step 3 of 3"}
           </Text>
           <MeridianStatusPill
-            status={noteStatus as StatusPillType}
-            label={noteStatusLabel}
+            status={notePill.status}
+            label={notePill.label}
             testID="note-status-pill"
           />
         </View>
@@ -1352,7 +1442,7 @@ export function ManualSoapComposerScreen({
           {([
             ["capture", "1", "Draft", false],
             ["review", "2", "Review", !hasStartedNote],
-            ["finish", "3", "Finish", !draftHasContent && noteStatus !== "finalized"],
+            ["finish", "3", "Final review", !draftHasContent && noteStatus !== "finalized"],
           ] as const).map(([stage, number, label, disabled]) => {
             const selected = composerStage === stage;
             return (
@@ -1515,6 +1605,22 @@ export function ManualSoapComposerScreen({
         {composerStage === "review" && !activeSection ? (
           <View testID="note-review-stage" style={styles.stageBody}>
             <Text style={styles.helperText}>Review each section before final review. Changes save automatically on this device.</Text>
+            {unfilledBlanks > 0 && noteStatus !== "finalized" ? (
+              <Text testID="note-unfilled-blanks-review" style={styles.helperText}>
+                AI drafted the Objective as an exam checklist. {blankGuidance(unfilledBlanks)}
+              </Text>
+            ) : null}
+            {firstBlankSection(draft) && noteStatus !== "finalized" ? (
+              <Text style={styles.helperText} testID="note-blank-location">{blankLocation(draft)}</Text>
+            ) : null}
+            {firstBlankSection(draft) && noteStatus !== "finalized" ? (
+              <MeridianButton
+                label={`Go to ${SOAP_SECTION_META[firstBlankSection(draft)!.section].title}`}
+                variant="ghost"
+                onPress={handleGoToBlank}
+                testID="note-go-to-blank-button"
+              />
+            ) : null}
             {selectedTemplateKey ? <Text testID="note-template-provenance-label" style={styles.helperText}>{selectedTemplateProvenanceLabel}</Text> : null}
             {noteStatus === "finalized" ? (
               <View style={styles.lockBanner}>
@@ -1531,13 +1637,6 @@ export function ManualSoapComposerScreen({
                 onPress={() => setActiveSection(section)}
               />
             ))}
-            <MeridianButton
-              label="Continue to final review"
-              variant="primary"
-              disabled={!draftHasContent || noteStatus === "finalized" || isBusy}
-              onPress={() => void handleContinueToFinalReview()}
-              testID="note-continue-final-review-button"
-            />
           </View>
         ) : null}
 
@@ -1554,8 +1653,38 @@ export function ManualSoapComposerScreen({
               onChangeText={(value) => handleChangeSection(activeSection, value)}
               editable={canEdit}
               multiline
+              autoFocus
+              {...(blankSelection ? { selection: blankSelection, onSelectionChange: () => setBlankSelection(undefined) } : {})}
               testID={`note-${activeSection}-input`}
             />
+            <MeridianButton
+              label="Done"
+              variant="primary"
+              onPress={handleDoneSection}
+              testID="note-section-done-button"
+            />
+            {activeSection !== "plan" ? (
+              <MeridianButton
+                label="Next section"
+                variant="ghost"
+                onPress={handleNextSection}
+                testID="note-section-next-button"
+              />
+            ) : null}
+            {feedbackMessage ? (
+              <Text
+                style={feedbackTone === "success" ? styles.feedbackSuccess : styles.feedbackError}
+                accessibilityLiveRegion="polite"
+                testID="note-section-feedback"
+              >
+                {feedbackMessage}
+              </Text>
+            ) : null}
+            {!transcriptText.trim() ? (
+              <Text style={styles.regenerationGuidance} testID="note-section-no-recap">
+                AI refine is available when the note starts from a recap. Edit this section by hand.
+              </Text>
+            ) : (
             <View style={styles.regenerationPanel}>
               <Text style={styles.regenerationPanelTitle}>Refine with AI</Text>
               <Text style={styles.regenerationCopy}>Use a visit recap to replace {activeSectionMeta.title} only.</Text>
@@ -1579,17 +1708,75 @@ export function ManualSoapComposerScreen({
                 label="Regenerate with AI"
                 variant="primary"
                 disabled={!canEdit || !transcriptText.trim() || isBusy}
-                onPress={() => void handleRegenerateSection(activeSection)}
+                onPress={() => {
+                  if (draft[activeSection].trim()) {
+                    setIsRegenerateConfirmVisible(true);
+                    return;
+                  }
+                  void handleRegenerateSection(activeSection);
+                }}
                 testID={`note-regenerate-${activeSection}-button`}
               />
-              {!transcriptText.trim() ? <Text style={styles.regenerationGuidance}>Add a visit recap to enable regeneration.</Text> : null}
+              {isRegenerateConfirmVisible ? (
+                <View style={styles.summaryReplacementPanel} testID="note-regenerate-confirm-card">
+                  <Text style={styles.summaryReplacementTitle}>Replace what you wrote in {activeSectionMeta.title}?</Text>
+                  <View style={styles.actionRow}>
+                    <MeridianButton
+                      label="Keep mine"
+                      variant="ghost"
+                      onPress={() => setIsRegenerateConfirmVisible(false)}
+                      testID="note-regenerate-keep-button"
+                    />
+                    <MeridianButton
+                      label="Replace"
+                      variant="secondary"
+                      onPress={() => {
+                        setIsRegenerateConfirmVisible(false);
+                        void handleRegenerateSection(activeSection);
+                      }}
+                      testID="note-regenerate-replace-button"
+                    />
+                  </View>
+                </View>
+              ) : null}
+              {regenerateUndo && regenerateUndo.section === activeSection ? (
+                <MeridianButton
+                  label="Undo"
+                  variant="ghost"
+                  onPress={() => {
+                    handleChangeSection(regenerateUndo.section, regenerateUndo.text);
+                    setRegenerateUndo(null);
+                  }}
+                  testID="note-regenerate-undo-button"
+                />
+              ) : null}
             </View>
+            )}
           </View>
         ) : null}
 
         {composerStage === "finish" ? (
           <View testID="note-final-review-stage" style={styles.stageBody}>
-            <Text style={styles.stageHeading}>{noteStatus === "finalized" ? "Note finalized" : "Patient next steps"}</Text>
+            <Text style={styles.stageHeading}>{noteStatus === "finalized" ? "Note finalized" : "Check the note, then the patient summary"}</Text>
+            <View style={styles.sectionRecap} testID="note-final-recap">
+              {SOAP_SECTION_KEYS.map((section) => (
+                <Pressable
+                  key={section}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${SOAP_SECTION_META[section].title}: ${draft[section].trim() || "empty"}. Edit`}
+                  disabled={noteStatus === "finalized"}
+                  testID={`note-recap-${section}-card`}
+                  onPress={() => {
+                    setComposerStage("review");
+                    setActiveSection(section);
+                  }}
+                  style={({ pressed }) => [styles.recapRow, pressed ? styles.pressed : null]}
+                >
+                  <Text style={styles.recapTitle}>{SOAP_SECTION_META[section].title}</Text>
+                  <Text style={styles.recapText} numberOfLines={2}>{draft[section].trim() || "Empty"}</Text>
+                </Pressable>
+              ))}
+            </View>
             <Text style={styles.helperText}>{noteStatus === "finalized" ? "This note is locked. Export or reopen it when needed." : "Check the patient-facing summary before finalizing the note."}</Text>
             <MeridianInput
               placeholder="Patient-friendly summary"
@@ -1605,16 +1792,22 @@ export function ManualSoapComposerScreen({
                 ? "Changes need to be saved."
                 : patientSummary.trim()
                   ? "Summary saved for this session."
-                  : "Add patient next steps or generate a summary."}
+                  : "A summary is optional. Type one, generate one, or finalize without."}
             </Text>
             {generatePatientSummary.isPending ? <Text style={styles.helperText}>Creating patient summary...</Text> : null}
             {noteStatus !== "finalized" ? (
               <View style={styles.secondaryActionStack}>
                 <MeridianButton
-                  label={patientSummary.trim() ? "Generate a new summary" : "Try generating again"}
+                  label={patientSummary.trim() ? "Generate a new summary" : "Generate with AI"}
                   variant="ghost"
                   disabled={!selectedPatientId || !noteSessionId || generatePatientSummary.isPending}
-                  onPress={() => setIsSummaryReplacementVisible(true)}
+                  onPress={() => {
+                    if (patientSummary.trim()) {
+                      setIsSummaryReplacementVisible(true);
+                      return;
+                    }
+                    void handleGeneratePatientSummary();
+                  }}
                   testID="note-generate-summary-button"
                 />
                 {isSummaryReplacementVisible ? (
@@ -1640,26 +1833,19 @@ export function ManualSoapComposerScreen({
                     </View>
                   </View>
                 ) : null}
-                {isPatientSummaryDirty ? (
+                {unfilledBlanks > 0 && !isPatientSummaryDirty ? (
+                  <Text testID="note-unfilled-blanks-finish" style={styles.regenerationGuidance}>
+                    {blankGuidance(unfilledBlanks)}
+                  </Text>
+                ) : null}
+                {firstBlankSection(draft) && !isPatientSummaryDirty ? (
                   <MeridianButton
-                    label={savePatientSummary.isPending ? "Saving changes..." : "Save changes"}
-                    variant="primary"
-                    disabled={!selectedPatientId || !noteSessionId || !patientSummary.trim() || savePatientSummary.isPending}
-                    onPress={() => void handleSavePatientSummary()}
-                    testID="note-save-summary-button"
+                    label={`Go to ${SOAP_SECTION_META[firstBlankSection(draft)!.section].title}`}
+                    variant="ghost"
+                    onPress={handleGoToBlank}
+                    testID="note-go-to-blank-finish-button"
                   />
-                ) : (
-                  <MeridianButton
-                    label="Finalize note"
-                    variant="primary"
-                    disabled={!canFinalize || isBusy}
-                    onPress={() => {
-                      Keyboard.dismiss();
-                      setPendingAction("finalize");
-                    }}
-                    testID="note-finalize-action-button"
-                  />
-                )}
+                ) : null}
                 <MeridianButton label="Edit SOAP note" variant="ghost" onPress={() => setComposerStage("review")} testID="note-final-review-back-button" />
               </View>
             ) : null}
@@ -1714,6 +1900,48 @@ export function ManualSoapComposerScreen({
         </View>
       ) : null}
       </ScrollView>
+      {!activeSection && composerStage === "review" ? (
+        <View style={[styles.actionBar, { paddingBottom: meridian.spacing.md + insets.bottom }]}>
+          <MeridianButton
+            label="Continue to final review"
+            variant="primary"
+            disabled={!draftHasContent || noteStatus === "finalized" || isBusy}
+            onPress={() => void handleContinueToFinalReview()}
+            testID="note-continue-final-review-button"
+          />
+        </View>
+      ) : null}
+      {!activeSection && composerStage === "finish" && noteStatus !== "finalized" ? (
+        <View style={[styles.actionBar, { paddingBottom: meridian.spacing.md + insets.bottom }]}>
+          {isPatientSummaryDirty ? (
+            <MeridianButton
+              label={savePatientSummary.isPending ? "Saving changes..." : "Save changes"}
+              variant="primary"
+              disabled={!selectedPatientId || !noteSessionId || !patientSummary.trim() || savePatientSummary.isPending}
+              onPress={() => void handleSavePatientSummary()}
+              testID="note-save-summary-button"
+            />
+          ) : (
+            <>
+              {!noteSessionId || isWaitingToSend ? (
+                <Text testID="note-finalize-needs-connection" style={styles.regenerationGuidance}>
+                  Finalize needs a connection. Your note is saved on this phone and will send when you are back online.
+                </Text>
+              ) : null}
+              <MeridianButton
+                label="Finalize note"
+                variant="primary"
+                disabled={!canFinalize || isBusy}
+                onPress={() => {
+                  Keyboard.dismiss();
+                  setPendingAction("finalize");
+                }}
+                testID="note-finalize-action-button"
+              />
+            </>
+          )}
+        </View>
+      ) : null}
     {pendingDraftReplacement ? (
       <Modal transparent animationType="fade" visible onRequestClose={() => setPendingDraftReplacement(false)}>
         <View style={styles.confirmationOverlay}>
@@ -1806,6 +2034,14 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: meridian.color.background,
   },
+  actionBar: {
+    paddingHorizontal: meridian.spacing.lg,
+    paddingTop: meridian.spacing.md,
+    gap: meridian.spacing.sm,
+    backgroundColor: meridian.color.background,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: meridian.color.border,
+  },
   screen: {
     paddingHorizontal: meridian.spacing.lg,
     paddingTop: meridian.spacing.md,
@@ -1853,13 +2089,23 @@ const styles = StyleSheet.create({
     ...typography.heading,
     color: meridian.color.text,
   },
-  contextMeta: {
+  sectionRecap: {
+    gap: meridian.spacing.sm,
+  },
+  recapRow: {
+    minHeight: 48,
+    paddingVertical: meridian.spacing.sm,
+    gap: 2,
+    borderBottomWidth: 1,
+    borderBottomColor: meridian.color.border,
+  },
+  recapTitle: {
     ...typography.label,
-    color: meridian.color.warning,
-    backgroundColor: meridian.color.warningSoft,
-    borderRadius: meridian.radius.chip,
-    paddingHorizontal: meridian.spacing.sm,
-    paddingVertical: meridian.spacing.xs,
+    color: meridian.color.text,
+  },
+  recapText: {
+    ...typography.body,
+    color: meridian.color.textSubtle,
   },
   surfaceSection: {
     backgroundColor: meridian.color.surfaceMuted,
@@ -2260,6 +2506,14 @@ const styles = StyleSheet.create({
     flex: 1,
     gap: 2,
   },
+  rowMark: {
+    ...typography.label,
+    color: meridian.color.success,
+  },
+  rowMarkBlank: {
+    ...typography.label,
+    color: meridian.color.warning,
+  },
   soapSectionPreview: {
     ...typography.label,
     color: meridian.color.textSubtle,
@@ -2270,11 +2524,11 @@ const styles = StyleSheet.create({
     color: meridian.color.primary,
   },
   sectionEditorInput: {
-    minHeight: 184,
+    minHeight: 120,
     textAlignVertical: "top",
   },
   sectionEditor: {
-    gap: meridian.spacing.lg,
+    gap: meridian.spacing.md,
   },
   sectionEditorHeader: {
     gap: meridian.spacing.xs,

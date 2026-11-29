@@ -6,6 +6,7 @@ import type {
   ListPatientExportRecordsResponse,
 } from "../../../../shared/contracts/exports.js";
 import { prisma } from "../../data/prismaClient.js";
+import { EXPORT_RECORD_ACTION_VALUES, EXPORT_RECORD_FORMAT_VALUES, EXPORT_RECORD_TYPE_VALUES, dbEnum } from "../../data/dbValues.js";
 
 export class InvalidExportRecordError extends Error {
   constructor() {
@@ -34,9 +35,9 @@ function toExportRecordResponse(record: ExportRecordRow): ExportRecordResponse {
   return {
     id: record.id,
     sessionId: record.sessionId,
-    action: record.action,
-    type: record.type,
-	    format: record.format,
+    action: dbEnum(record.action, EXPORT_RECORD_ACTION_VALUES, "ExportRecord.action"),
+    type: dbEnum(record.type, EXPORT_RECORD_TYPE_VALUES, "ExportRecord.type"),
+	    format: dbEnum(record.format, EXPORT_RECORD_FORMAT_VALUES, "ExportRecord.format"),
 	    exportedByUserId: record.exportedByUserId,
 	    fileStatus: record.fileStatus ?? null,
 	    fileError: record.fileError ?? null,

@@ -52,7 +52,7 @@ describe("HTTPS gate and rate limit middleware", () => {
     process.env.APP_ENV = "production";
     process.env.NODE_ENV = "production";
     const repository = createInMemoryAuthRepository();
-    const passwordHash = await hashUserPassword("Passw0rd!");
+    const passwordHash = await hashUserPassword("Clinic notes 2026!");
 
     repository.usersByEmail.set("clinician@example.com", {
       id: "user-1",
@@ -74,7 +74,7 @@ describe("HTTPS gate and rate limit middleware", () => {
       url: "/api/v1/auth/login",
       payload: {
         email: "clinician@example.com",
-        password: "Passw0rd!",
+        password: "Clinic notes 2026!",
       },
     });
 
@@ -86,7 +86,7 @@ describe("HTTPS gate and rate limit middleware", () => {
   it("rate limit: login endpoint returns 429 after limit is exceeded", async () => {
     const repository = createInMemoryAuthRepository();
     const app = await buildAuthTestApp(repository);
-    const passwordHash = await hashUserPassword("Passw0rd!");
+    const passwordHash = await hashUserPassword("Clinic notes 2026!");
 
     repository.usersByEmail.set("clinician@example.com", {
       id: "user-1",
@@ -103,7 +103,7 @@ describe("HTTPS gate and rate limit middleware", () => {
       url: "/api/v1/auth/login",
       payload: {
         email: "clinician@example.com",
-        password: "Passw0rd!",
+        password: "Clinic notes 2026!",
       },
     });
 
@@ -112,7 +112,7 @@ describe("HTTPS gate and rate limit middleware", () => {
       url: "/api/v1/auth/login",
       payload: {
         email: "clinician@example.com",
-        password: "Passw0rd!",
+        password: "Clinic notes 2026!",
       },
     });
 
@@ -124,7 +124,7 @@ describe("HTTPS gate and rate limit middleware", () => {
   it("rate limit: refresh endpoint returns 429 after limit is exceeded", async () => {
     const repository = createInMemoryAuthRepository();
     const app = await buildAuthTestApp(repository);
-    const passwordHash = await hashUserPassword("Passw0rd!");
+    const passwordHash = await hashUserPassword("Clinic notes 2026!");
 
     repository.usersByEmail.set("clinician@example.com", {
       id: "user-1",
@@ -141,7 +141,7 @@ describe("HTTPS gate and rate limit middleware", () => {
       url: "/api/v1/auth/login",
       payload: {
         email: "clinician@example.com",
-        password: "Passw0rd!",
+        password: "Clinic notes 2026!",
       },
     });
 
@@ -188,7 +188,7 @@ describe("HTTPS gate and rate limit middleware", () => {
   it("invalid login payload returns 400 before domain auth logic executes", async () => {
     const repository = createInMemoryAuthRepository();
     const app = await buildAuthTestApp(repository);
-    const passwordHash = await hashUserPassword("Passw0rd!");
+    const passwordHash = await hashUserPassword("Clinic notes 2026!");
 
     repository.usersByEmail.set("clinician@example.com", {
       id: "user-1",
@@ -216,7 +216,7 @@ describe("HTTPS gate and rate limit middleware", () => {
   it("invalid refresh payload returns 400 before token service execution", async () => {
     const repository = createInMemoryAuthRepository();
     const app = await buildAuthTestApp(repository);
-    const passwordHash = await hashUserPassword("Passw0rd!");
+    const passwordHash = await hashUserPassword("Clinic notes 2026!");
 
     repository.usersByEmail.set("clinician@example.com", {
       id: "user-1",

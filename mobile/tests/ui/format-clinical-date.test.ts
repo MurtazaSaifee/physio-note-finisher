@@ -16,7 +16,7 @@ describe("formatClinicalDate", () => {
   it("keeps date-only clinical values on the same calendar day in a negative timezone", () => {
     process.env.TZ = "America/Los_Angeles";
 
-    expect(formatClinicalDate("2026-04-30")).toBe("Apr 30, 2026");
+    expect(formatClinicalDate("2026-04-30")).toBe("30 Apr 2026");
   });
 
   it("still formats date-time values using their represented instant", () => {

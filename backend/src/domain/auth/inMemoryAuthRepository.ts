@@ -135,6 +135,20 @@ export class InMemoryAuthRepository implements AuthRepository {
       return { status: "cooldown", state };
     }
 
+    // Once the last code has expired, the resend count starts again.
+    if (state.expiresAt.getTime() <= input.now.getTime()) {
+      this.otpStatesByUserId.set(input.userId, {
+        ...state,
+        email: input.email,
+        codeHash: input.codeHash,
+        expiresAt: input.expiresAt,
+        attempts: 0,
+        resends: 0,
+        lastSentAt: input.now,
+      });
+      return { status: "reserved", resends: 0 };
+    }
+
     if (state.resends >= input.maxResends) {
       return { status: "limit_reached" };
     }

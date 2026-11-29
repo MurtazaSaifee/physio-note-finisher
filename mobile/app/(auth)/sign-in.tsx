@@ -28,12 +28,14 @@ type SignInScreenProps = {
   onSubmit(values: SignInFormValues): Promise<void> | void;
   onForgotPassword(): void;
   defaultValues?: Partial<SignInFormValues>;
+  notice?: string;
 };
 
 export function SignInScreen({
   onSubmit,
   onForgotPassword,
   defaultValues,
+  notice,
 }: SignInScreenProps): React.JSX.Element {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -74,10 +76,10 @@ export function SignInScreen({
           <Text style={styles.subtitle}>Welcome back. Sign in to your clinic.</Text>
         </View>
 
-        {errorMessage ? (
-          <View style={styles.errorContainer}>
-            <Text style={styles.errorText}>{errorMessage}</Text>
-          </View>
+        {notice && !errorMessage ? (
+          <Text style={styles.noticeText} accessibilityLiveRegion="polite" testID="signin-session-notice">
+            {notice}
+          </Text>
         ) : null}
 
         <View style={styles.formGroup}>
@@ -175,6 +177,12 @@ export function SignInScreen({
           )}
         </View>
 
+        {errorMessage ? (
+          <View style={styles.errorContainer} accessibilityLiveRegion="polite">
+            <Text style={styles.errorText}>{errorMessage}</Text>
+          </View>
+        ) : null}
+
         <View style={styles.forgotPasswordContainer}>
           <MeridianButton
             label="Forgot Password?"
@@ -226,7 +234,12 @@ const styles = StyleSheet.create({
     paddingVertical: meridian.spacing.sm,
   },
   eyeButton: {
-    padding: meridian.spacing.xs,
+    // Full row height and 48 wide: the icon alone was a 28dp target.
+    alignSelf: "stretch",
+    minWidth: meridian.touchTarget.hit,
+    marginRight: -meridian.spacing.md,
+    alignItems: "center",
+    justifyContent: "center",
   },
   inputError: {
     borderColor: meridian.color.destructive,
@@ -249,6 +262,11 @@ const styles = StyleSheet.create({
     borderRadius: meridian.radius.control,
     marginBottom: meridian.spacing.lg,
   },
+  noticeText: {
+    ...typography.body,
+    color: meridian.color.textSubtle,
+    marginBottom: meridian.spacing.sm,
+  },
   errorText: {
     ...typography.body,
     color: meridian.color.destructive,
@@ -261,7 +279,7 @@ const styles = StyleSheet.create({
     marginTop: meridian.spacing.xs,
   },
   spinnerOverlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: "center",
     justifyContent: "center",
   },

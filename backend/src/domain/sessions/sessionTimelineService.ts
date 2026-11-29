@@ -8,6 +8,7 @@ import type {
   PriorSessionDetailResponse,
   SessionTimelineItem,
 } from "../../../../shared/contracts/sessions.js";
+import { NOTE_STATUS_VALUES, dbEnum } from "../../data/dbValues.js";
 
 export class SessionNotFoundError extends Error {
   constructor() {
@@ -72,7 +73,7 @@ function toTimelineItem(row: SessionRow): SessionTimelineItem {
     patientId: row.patientId,
     sessionDate: row.startedAt.toISOString(),
     visitType: row.visitType,
-    noteStatus: row.noteStatus,
+    noteStatus: dbEnum(row.noteStatus, NOTE_STATUS_VALUES, "Session.noteStatus"),
     finalNotePreview: previewText(row.finalNote),
     patientSummaryPreview: previewText(row.patientSummary),
   };
@@ -84,7 +85,7 @@ function toDetail(row: SessionRow): PriorSessionDetailResponse {
     patientId: row.patientId,
     sessionDate: row.startedAt.toISOString(),
     visitType: row.visitType,
-    noteStatus: row.noteStatus,
+    noteStatus: dbEnum(row.noteStatus, NOTE_STATUS_VALUES, "Session.noteStatus"),
     finalNote: row.finalNote,
     patientSummary: row.patientSummary,
     priorPlan: row.priorPlan,

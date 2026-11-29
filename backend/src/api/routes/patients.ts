@@ -4,7 +4,13 @@ import { z } from "zod";
 import { createLogger } from "../../observability/logger.js";
 import * as patientService from "../../domain/patients/patientService.js";
 import {
+  erasePatient,
+  PatientNameMismatchError,
+  PatientNotArchivedError,
+} from "../../domain/patients/patientErasure.js";
+import {
   archivePatientSchema,
+  erasePatientSchema,
   createPatientSchema,
   listPatientsQuerySchema,
   patientPathParamsSchema,
@@ -305,6 +311,46 @@ export function registerPatientRoutes(app: FastifyInstance): void {
           return reply.code(404).send({ error: "Patient not found" });
         }
 
+        throw error;
+      }
+    },
+  });
+
+  // Permanent deletion on the patient's request (DPDP Act right to erasure).
+  app.route({
+    method: "DELETE",
+    url: "/api/v1/patients/:patientId",
+    preHandler: [authorizePatientAccess],
+    async handler(request, reply) {
+      const params = parseOrBadRequest(patientPathParamsSchema, request.params);
+      if (!params.success) {
+        return sendInvalidPayload(reply, "Invalid patient payload", params.issues);
+      }
+
+      const body = parseOrBadRequest(erasePatientSchema, request.body ?? {});
+      if (!body.success) {
+        return sendInvalidPayload(reply, "Invalid patient payload", body.issues);
+      }
+
+      const authenticated = request as AuthenticatedRequest;
+
+      try {
+        const data = await erasePatient({
+          clinicId: authenticated.auth.clinicId,
+          patientId: params.data.patientId,
+          confirmFullName: body.data.confirmFullName,
+        });
+        return reply.send({ success: true, data });
+      } catch (error) {
+        if (error instanceof patientService.PatientNotFoundError) {
+          return reply.code(404).send({ error: "Patient not found" });
+        }
+        if (error instanceof PatientNotArchivedError) {
+          return reply.code(409).send({ error: "patient_not_archived", message: error.message });
+        }
+        if (error instanceof PatientNameMismatchError) {
+          return reply.code(400).send({ error: "name_mismatch", message: error.message });
+        }
         throw error;
       }
     },

@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { MAX_CLINICAL_TEXT_CHARS } from "../notes/noteSchemas.js";
+
 export const voiceJobParamsSchema = z.object({
   jobId: z.string().trim().min(1),
 });
@@ -9,7 +11,7 @@ export const retryVoiceJobBodySchema = z.object({
 });
 
 export const updateTranscriptBodySchema = z.object({
-  transcriptText: z.string().trim().min(1),
+  transcriptText: z.string().trim().min(1).max(MAX_CLINICAL_TEXT_CHARS),
 });
 
 // ---- Stage-state schemas (Phase 11) ----

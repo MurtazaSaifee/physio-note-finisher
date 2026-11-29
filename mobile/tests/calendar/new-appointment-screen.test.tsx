@@ -186,22 +186,22 @@ describe("new appointment screen", () => {
     });
 
     expect(
-      renderer?.root.findByProps({ testID: "new-appointment-duration-30-chip" }).props.accessibilityState,
+      renderer?.root.findByProps({ testID: "new-appointment-duration-45-chip" }).props.accessibilityState,
     ).toEqual({ selected: true });
     expect(
       renderer?.root.findByProps({ testID: "new-appointment-duration-15-chip" }).props.accessibilityState,
     ).toEqual({ selected: false });
 
     await act(async () => {
-      renderer?.root.findByProps({ testID: "new-appointment-duration-45-chip" }).props.onPress();
+      renderer?.root.findByProps({ testID: "new-appointment-duration-30-chip" }).props.onPress();
       await Promise.resolve();
     });
 
     expect(
-      renderer?.root.findByProps({ testID: "new-appointment-duration-45-chip" }).props.accessibilityState,
+      renderer?.root.findByProps({ testID: "new-appointment-duration-30-chip" }).props.accessibilityState,
     ).toEqual({ selected: true });
     expect(
-      renderer?.root.findByProps({ testID: "new-appointment-duration-30-chip" }).props.accessibilityState,
+      renderer?.root.findByProps({ testID: "new-appointment-duration-45-chip" }).props.accessibilityState,
     ).toEqual({ selected: false });
   });
 
@@ -448,7 +448,7 @@ describe("new appointment screen", () => {
     });
 
     const text = collectText(renderer?.toJSON() ?? null);
-    expect(text).toContain("Apr 30, 2026");
+    expect(text).toContain("30 Apr 2026");
     expect(text).not.toContain("2026-04-30");
 
     await act(async () => {
@@ -539,5 +539,80 @@ describe("new appointment screen", () => {
         scheduledAt: "2026-04-30T16:45:00+05:30",
       }),
     );
+  });
+
+  it("starts at the next quarter hour, not at the current minute", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-04-30T04:07:00.000Z")); // 09:37 in Kolkata
+    let renderer: TestRenderer.ReactTestRenderer | undefined;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <NewAppointmentScreen
+          prefillPatientId="patient-1"
+          prefillPatientName="Ada Lovelace"
+          onBack={() => undefined}
+          onCreated={() => undefined}
+        />,
+      );
+      await Promise.resolve();
+    });
+    expect(collectText(renderer?.toJSON() ?? null)).toContain("09:45");
+    vi.useRealTimers();
+  });
+
+  it("books with a day chip and a time chip, then reports the new visit time", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-04-30T04:07:00.000Z"));
+    const onCreated = vi.fn();
+    let renderer: TestRenderer.ReactTestRenderer | undefined;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <NewAppointmentScreen
+          prefillPatientId="patient-1"
+          prefillPatientName="Ada Lovelace"
+          onBack={() => undefined}
+          onCreated={onCreated}
+        />,
+      );
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      renderer?.root.findByProps({ testID: "new-appointment-date-tomorrow-chip" }).props.onPress();
+      renderer?.root.findByProps({ testID: "new-appointment-time-1000-chip" }).props.onPress();
+      await Promise.resolve();
+    });
+    expect(
+      renderer?.root.findAll((n) => n.type === "Pressable" && n.props.testID === "new-appointment-date-tomorrow-chip")[0]?.props.accessibilityState,
+    ).toEqual({ selected: true });
+    await act(async () => {
+      renderer?.root.findByProps({ testID: "new-appointment-create-button" }).props.onPress();
+      await Promise.resolve();
+    });
+
+    expect(createMutationState.mutateAsync).toHaveBeenLastCalledWith(
+      expect.objectContaining({ scheduledAt: "2026-05-01T10:00:00+05:30" }),
+    );
+    expect(onCreated).toHaveBeenCalledWith("appt-new", "2026-05-01T10:00:00+05:30");
+    vi.useRealTimers();
+  });
+
+  it("shows born date or phone ending under each patient so same names can be told apart", async () => {
+    let renderer: TestRenderer.ReactTestRenderer | undefined;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <NewAppointmentScreen onBack={() => undefined} onCreated={() => undefined} />,
+      );
+      await Promise.resolve();
+    });
+    await act(async () => {
+      renderer?.root
+        .findByProps({ testID: "new-appointment-patient-search-input" })
+        .props.onChangeText("a");
+      await Promise.resolve();
+    });
+    const text = collectText(renderer?.toJSON() ?? null);
+    expect(text).toContain("Born 23 Jan 1990");
+    expect(text).toContain("Born 9 Dec 1906");
   });
 });

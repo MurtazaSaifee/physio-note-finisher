@@ -2,10 +2,18 @@ import { describe, it, expect, vi } from "vitest";
 import React from "react";
 import TestRenderer, { act } from "react-test-renderer";
 import { Text } from "react-native";
-import { MeridianProtectedShell, MeridianBottomNav, DESTINATIONS } from "../../features/ui/meridian/shell";
+import { MeridianProtectedShell, MeridianBottomNav, MeridianNavRail, DESTINATIONS } from "../../features/ui/meridian/shell";
 import { meridian } from "../../features/ui/meridian/tokens";
 
+const keyboardListeners = vi.hoisted(() => new Map<string, () => void>());
+
 vi.mock("react-native", () => ({
+  Keyboard: {
+    addListener: (event: string, handler: () => void) => {
+      keyboardListeners.set(event, handler);
+      return { remove: () => keyboardListeners.delete(event) };
+    },
+  },
   View: "View",
   Text: "Text",
   Pressable: "Pressable",
@@ -147,5 +155,72 @@ describe("Meridian Shell", () => {
 
     expect(renderer.root.findAllByProps({ testID: "bottom-nav-patients" })).toHaveLength(0);
     expect(collectText(renderer.toJSON())).toContain("SOAP editor");
+  });
+
+  it("uses a side rail with the same destinations and test ids on a tablet", async () => {
+    const onNav = vi.fn();
+    const renderer = await render(
+      <MeridianProtectedShell
+        currentDestination="calendar"
+        onNavigate={onNav}
+        title="Calendar"
+        navPlacement="rail"
+      >
+        <Text>Calendar Content</Text>
+      </MeridianProtectedShell>,
+    );
+
+    expect(renderer.root.findAllByType(MeridianNavRail)).toHaveLength(1);
+    expect(renderer.root.findAllByType(MeridianBottomNav)).toHaveLength(0);
+    const calendar = renderer.root.findByProps({ testID: "bottom-nav-calendar" });
+    expect(calendar.props.accessibilityState.selected).toBe(true);
+    act(() => { renderer.root.findByProps({ testID: "bottom-nav-profile" }).props.onPress(); });
+    expect(onNav).toHaveBeenCalledWith("profile");
+    expect(collectText(renderer.toJSON())).toContain("Calendar Content");
+  });
+
+  it("hides the rail on task-focused screens too", async () => {
+    const renderer = await render(
+      <MeridianProtectedShell
+        currentDestination="patients"
+        onNavigate={vi.fn()}
+        title="SOAP"
+        showBottomNav={false}
+        navPlacement="rail"
+      >
+        <Text>SOAP editor</Text>
+      </MeridianProtectedShell>,
+    );
+
+    expect(renderer.root.findAllByProps({ testID: "bottom-nav-patients" })).toHaveLength(0);
+  });
+
+  it("gives every navigation item at least a 48dp hit target", async () => {
+    const renderer = await render(
+      <MeridianBottomNav currentDestination="patients" onNavigate={vi.fn()} />,
+    );
+    const item = renderer.root.findByProps({ testID: "bottom-nav-patients" });
+    const style = Object.assign({}, ...item.props.style({ pressed: false }).filter(Boolean));
+    expect(style.minWidth).toBeGreaterThanOrEqual(meridian.touchTarget.hit);
+    expect(style.minHeight).toBeGreaterThanOrEqual(meridian.touchTarget.hit);
+  });
+
+  it("hides the bottom bar while the keyboard is open and brings it back after", async () => {
+    const renderer = await render(
+      <MeridianBottomNav currentDestination="patients" onNavigate={vi.fn()} />,
+    );
+    expect(renderer.root.findAllByProps({ testID: "bottom-nav-patients" }).length).toBeGreaterThan(0);
+
+    await act(async () => {
+      keyboardListeners.get("keyboardDidShow")?.();
+      await Promise.resolve();
+    });
+    expect(renderer.root.findAllByProps({ testID: "bottom-nav-patients" })).toHaveLength(0);
+
+    await act(async () => {
+      keyboardListeners.get("keyboardDidHide")?.();
+      await Promise.resolve();
+    });
+    expect(renderer.root.findAllByProps({ testID: "bottom-nav-patients" }).length).toBeGreaterThan(0);
   });
 });

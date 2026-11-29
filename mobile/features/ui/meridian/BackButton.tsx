@@ -21,7 +21,8 @@ export function MeridianBackButton({
       accessibilityLabel={accessibilityLabel}
       testID={testID}
       onPress={onPress}
-      hitSlop={4}
+      // 44dp visible, 48dp to the touch (DESIGN.md).
+      hitSlop={2}
       style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
     >
       <ChevronLeft color={meridian.color.primary} size={24} />
@@ -31,8 +32,8 @@ export function MeridianBackButton({
 
 const styles = StyleSheet.create({
   backButton: {
-    width: 40,
-    height: 40,
+    width: 44,
+    height: 44,
     borderRadius: meridian.radius.control,
     backgroundColor: "transparent",
     borderWidth: 1,

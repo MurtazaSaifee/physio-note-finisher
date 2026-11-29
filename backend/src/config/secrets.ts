@@ -28,7 +28,18 @@ export const REQUIRED_MANAGED_SECRET_KEYS = [
   "SQS_EXPORT_QUEUE_URL",
 ] as const;
 
-type ManagedSecretKey = (typeof REQUIRED_MANAGED_SECRET_KEYS)[number];
+/**
+ * On Lambda only real secrets live in SSM. Everything else (database URL
+ * without a password, bucket, queue settings, TTLs) is plain Lambda
+ * configuration set by Terraform, so it is visible and reviewable.
+ */
+export const LAMBDA_MANAGED_SECRET_KEYS = [
+  "JWT_ACCESS_SECRET",
+  "JWT_REFRESH_SECRET",
+  "SARVAM_API_KEY",
+] as const;
+
+type ManagedSecretKey = string;
 
 type SsmClientLike = {
   send(command: GetParametersCommand): Promise<{
@@ -38,6 +49,7 @@ type SsmClientLike = {
 
 type LoadManagedSecretsOptions = {
   appEnv: AppEnv;
+  keys?: readonly string[];
   parameterPath?: string;
   ssmClient?: SsmClientLike;
 };
@@ -79,7 +91,8 @@ export async function loadManagedSecrets(
   const parameterPath = options.parameterPath ?? `/physio/${appEnv}/`;
   const ssmClient = options.ssmClient ?? createSsmClient();
   const secrets = new Map<string, string>();
-  const parameterNames = REQUIRED_MANAGED_SECRET_KEYS.map((key) => `${parameterPath}${key}`);
+  const keys = options.keys ?? REQUIRED_MANAGED_SECRET_KEYS;
+  const parameterNames = keys.map((key) => `${parameterPath}${key}`);
 
   for (const names of chunkNames(parameterNames)) {
     const response = await ssmClient.send(
@@ -97,19 +110,23 @@ export async function loadManagedSecrets(
     }
   }
 
-  for (const key of REQUIRED_MANAGED_SECRET_KEYS) {
+  for (const key of keys) {
     if (!secrets.get(key)) {
       throw new Error(`Missing managed secret: ${key}`);
     }
   }
 
-  return Object.fromEntries(
-    REQUIRED_MANAGED_SECRET_KEYS.map((key) => [key, secrets.get(key)!]),
-  ) as Record<ManagedSecretKey, string>;
+  return Object.fromEntries(keys.map((key) => [key, secrets.get(key)!])) as Record<
+    ManagedSecretKey,
+    string
+  >;
 }
 
-export async function applyManagedSecrets(appEnv: AppEnv): Promise<void> {
-  const secrets = await loadManagedSecrets({ appEnv });
+export async function applyManagedSecrets(
+  appEnv: AppEnv,
+  keys?: readonly string[],
+): Promise<void> {
+  const secrets = await loadManagedSecrets({ appEnv, ...(keys ? { keys } : {}) });
 
   for (const [key, value] of Object.entries(secrets)) {
     process.env[key] = value;

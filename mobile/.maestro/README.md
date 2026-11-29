@@ -10,8 +10,16 @@ Android UI flows that drive the real app against the local backend.
 | `shared/create-patient-appointment.yml` | New patient → schedule a visit → start the session |
 | `shared/voice-note.yml` | Voice recap → transcript → SOAP draft → summary → finalize → PDF export |
 | `shared/manual-note-export.yml` | Manual SOAP note (no AI) → finalize → PDF export |
+| `shared/offline-note-sync.yml` | Note edited in airplane mode is queued, then reaches the server once online, also after the app is closed and reopened offline |
+| `shared/silent-token-refresh.yml` | Using the app after the access token expires needs no new sign-in; a replayed refresh token signs the clinician out |
 
 `local/regression.yml` runs them all in that order.
+
+The voice flow also checks the AI draft's exam checklist: finalize stays blocked
+until every `___` item is filled in or deleted.
+
+The offline and token flows check the server through the API at `API_URL`
+(default `http://localhost:3000`, as seen from your computer).
 
 The flows select elements by `testID` (see the testID rules in `AGENTS.md`). With
 no `SARVAM_API_KEY`, the backend uses the offline demo providers, so the voice flow
@@ -26,8 +34,9 @@ app built once with `npm run android`.
 # 1. Database + seed (once)
 npm run setup
 
-# 2. Backend on :3000
-npm run dev
+# 2. Backend on :3000, with 20-second access tokens (15 minutes in production)
+#    so the silent-refresh flow can wait past them
+ACCESS_TOKEN_TTL_SECONDS=20 npm run dev
 
 # 3. Metro (in another terminal). mobile/.env points the emulator at 10.0.2.2:3000
 cd mobile && npx expo start
@@ -35,6 +44,9 @@ cd mobile && npx expo start
 # 4. The suite
 npm run e2e:android:local
 ```
+
+With more than one device attached, choose one:
+`npm run e2e:android:local -- --device emulator-5554`.
 
 The flows sign in as the seeded `clinician@example.com` / `password123`. Override
 with `LOGIN_EMAIL` and `LOGIN_PASSWORD`.

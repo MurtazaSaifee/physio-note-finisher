@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import { Alert, BackHandler, Pressable, StyleSheet, Text, View } from "react-native";
+import { Alert, BackHandler, Modal, Pressable, StyleSheet, Text, View } from "react-native";
 import { Mic } from "lucide-react-native";
 import { Asset } from "expo-asset";
 import * as FileSystem from "expo-file-system/legacy";
@@ -44,6 +44,7 @@ type VoiceCaptureScreenProps = {
 };
 
 const CAPTURE_OPTIONS = {
+  isMeteringEnabled: true,
   extension: ".m4a",
   sampleRate: 44100,
   numberOfChannels: 1,
@@ -82,14 +83,17 @@ function formatTime(totalSeconds: number): string {
   return `${mins.toString().padStart(2, "0")}:${secs.toString().padStart(2, "0")}`;
 }
 
-function buildWaveformBars(state: RecorderState): number[] {
-  if (state === "idle") {
-    return [6, 10, 14, 10, 6, 10, 14, 10, 6, 10, 14, 10, 6, 10, 14, 10];
+const FLAT_BARS = [6, 10, 14, 10, 6, 10, 14, 10, 6, 10, 14, 10, 6, 10, 14, 10];
+const LEVEL_SHAPE = [12, 22, 36, 44, 32, 42, 26, 38, 18, 30, 40, 28, 20, 34, 24, 16];
+
+// The bars follow the real input level (metering in dB, about -60 quiet to 0
+// loud). Without a level reading they stay flat, never a made-up animation.
+export function buildWaveformBars(state: RecorderState, meteringDb?: number): number[] {
+  if (state !== "recording" || typeof meteringDb !== "number") {
+    return FLAT_BARS;
   }
-  if (state === "paused") {
-    return [14, 20, 28, 34, 40, 34, 28, 20, 14, 12, 14, 20, 28, 34, 40, 34];
-  }
-  return [12, 22, 36, 44, 32, 42, 26, 38, 18, 30, 40, 28, 20, 34, 24, 16];
+  const level = Math.min(1, Math.max(0, (meteringDb + 60) / 60));
+  return LEVEL_SHAPE.map((height) => Math.max(6, Math.round(height * (0.2 + 0.8 * level))));
 }
 
 function isPatientConsentRequiredResponse(
@@ -135,18 +139,25 @@ async function waitForRecordingFile(
     if (fileInfo.exists) {
       return fileInfo;
     }
-    await new Promise((resolve) => setTimeout(resolve, RECORDING_FILE_POLL_MS));
+    await new Promise<void>((resolve) => setTimeout(resolve, RECORDING_FILE_POLL_MS));
   }
 
   return null;
 }
 
+// Hermes has `atob`; `Buffer` exists only under Node (tests).
+const base64Runtime = globalThis as {
+  atob?: (data: string) => string;
+  Buffer?: { from(data: string, encoding: "base64"): Uint8Array };
+};
+
 function decodeBase64ToBytes(base64: string): Uint8Array {
-  if (typeof Buffer !== "undefined") {
+  const { atob, Buffer } = base64Runtime;
+  if (Buffer) {
     return Uint8Array.from(Buffer.from(base64, "base64"));
   }
 
-  if (typeof atob === "function") {
+  if (atob) {
     const binaryString = atob(base64);
     const bytes = new Uint8Array(binaryString.length);
     for (let index = 0; index < binaryString.length; index += 1) {
@@ -249,9 +260,13 @@ type ApiErrorPayload = {
 
 type HttpStatusError = Error & { status?: number };
 
-function createHttpStatusError(message: string, status: number): HttpStatusError {
-  const error = new Error(message) as HttpStatusError;
+function createHttpStatusError(message: string, status: number, details?: unknown): HttpStatusError {
+  const error = new Error(message) as HttpStatusError & { details?: unknown };
   error.status = status;
+  if (details !== undefined) {
+    // Lets getUserSafeErrorMessage show the server's own wording, e.g. the daily limit.
+    error.details = details;
+  }
   return error;
 }
 
@@ -303,8 +318,10 @@ export function VoiceCaptureScreen({
   const [, setUploadId] = useState<string | null>(null);
   const [recordingUri, setRecordingUri] = useState<string | null>(null);
   const [recordingDurationSeconds, setRecordingDurationSeconds] = useState(0);
-  const [recordingDurationMillis, setRecordingDurationMillis] = useState(0);
   const [consentState, setConsentState] = useState<"not_required" | "required" | "confirming">("not_required");
+  // null = unknown (older server or no answer): fall back to asking after recording.
+  const [consentOnFile, setConsentOnFile] = useState<boolean | null>(null);
+  const [isConfirmingEarlyConsent, setIsConfirmingEarlyConsent] = useState(false);
   const playbackPlayer = useAudioPlayer(recordingUri ?? null, { updateInterval: 250 });
   const playbackStatus = useAudioPlayerStatus(playbackPlayer);
   const recordingUriRef = React.useRef<string | null>(null);
@@ -357,8 +374,8 @@ export function VoiceCaptureScreen({
       : "");
 
   const waveformBars = useMemo(
-    () => buildWaveformBars(recorderState),
-    [recorderState],
+    () => buildWaveformBars(recorderState, audioState.metering),
+    [recorderState, audioState.metering],
   );
 
   React.useEffect(() => {
@@ -397,6 +414,13 @@ export function VoiceCaptureScreen({
     };
   }, [recorder]);
 
+  const [discardDialog, setDiscardDialog] = useState<null | {
+    body: string;
+    keepLabel: string;
+    discardLabel: string;
+    onDiscard: () => void;
+  }>(null);
+
   function requestBack(): void {
     if (uploadStateRef.current === "uploading") {
       Alert.alert(
@@ -407,18 +431,15 @@ export function VoiceCaptureScreen({
     }
 
     if (recorderStateRef.current !== "idle" && uploadStateRef.current !== "uploaded") {
-      Alert.alert(
-        "Discard recording?",
-        "This removes the local recording from this phone. You can keep recording instead.",
-        [
-          { text: "Keep recording", style: "cancel" },
-          {
-            text: "Discard recording",
-            style: "destructive",
-            onPress: () => void handleDiscardAndLeave(),
-          },
-        ],
-      );
+      const isStopped = recorderStateRef.current === "stopped";
+      setDiscardDialog({
+        body: isStopped
+          ? "This removes the local recording from this phone."
+          : "This removes the local recording from this phone. You can keep recording instead.",
+        keepLabel: isStopped ? "Keep it" : "Keep recording",
+        discardLabel: "Discard recording",
+        onDiscard: () => void handleDiscardAndLeave(),
+      });
       return;
     }
 
@@ -457,7 +478,7 @@ export function VoiceCaptureScreen({
   const statusLabel = useMemo(() => {
     if (recorderState === "recording") return "Recording";
     if (recorderState === "paused") return "Paused";
-    if (recorderState === "stopped") return "Ready to process";
+    if (recorderState === "stopped") return "Recording stopped";
     return "Ready to record";
   }, [recorderState]);
 
@@ -470,7 +491,6 @@ export function VoiceCaptureScreen({
     recordingStatusRef.current = null;
     setRecordingUri(null);
     setRecordingDurationSeconds(0);
-    setRecordingDurationMillis(0);
     setErrorText(null);
     setRecorderState("recording");
 
@@ -501,7 +521,8 @@ export function VoiceCaptureScreen({
 
   async function handleStop(): Promise<void> {
     const capturedDurationMillis = Math.max(1000, audioState.durationMillis);
-    const capturedDurationSeconds = Math.max(1, Math.floor(capturedDurationMillis / 1000));
+    // Rounded up, and the same number is shown and saved after Stop.
+    const capturedDurationSeconds = Math.max(1, Math.ceil(capturedDurationMillis / 1000));
     const recordingDirectoryUri = getRecordingDirectoryUri();
     if (recordingDirectoryUri) {
       await FileSystem.makeDirectoryAsync(recordingDirectoryUri, {
@@ -529,7 +550,6 @@ export function VoiceCaptureScreen({
       recordingUriRef.current = null;
       setRecordingUri(null);
       setRecordingDurationSeconds(capturedDurationSeconds);
-      setRecordingDurationMillis(capturedDurationMillis);
       setRecorderState("stopped");
       return;
     }
@@ -537,7 +557,7 @@ export function VoiceCaptureScreen({
     if (!uriAfterStop) {
       const deadline = Date.now() + RECORDING_URI_WAIT_MS;
       while (!uriAfterStop && Date.now() < deadline) {
-        await new Promise((resolve) => setTimeout(resolve, RECORDING_URI_POLL_MS));
+        await new Promise<void>((resolve) => setTimeout(resolve, RECORDING_URI_POLL_MS));
         uriAfterStop = getRecordingUriSnapshot(
           recordingStatusRef.current,
           recorder,
@@ -561,14 +581,12 @@ export function VoiceCaptureScreen({
       recordingUriRef.current = null;
       setRecordingUri(null);
       setRecordingDurationSeconds(capturedDurationSeconds);
-      setRecordingDurationMillis(capturedDurationMillis);
       setRecorderState("stopped");
       return;
     }
 
     setRecordingUri(uriAfterStop);
     setRecordingDurationSeconds(capturedDurationSeconds);
-    setRecordingDurationMillis(capturedDurationMillis);
     setRecorderState("stopped");
   }
 
@@ -595,6 +613,7 @@ export function VoiceCaptureScreen({
         throw createHttpStatusError(
           extractApiErrorMessage("Voice upload initiation failed", payload),
           response.status,
+          payload ?? undefined,
         );
       }
 
@@ -688,6 +707,43 @@ export function VoiceCaptureScreen({
     });
   }
 
+  React.useEffect(() => {
+    if (!patientId || !clinicId) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const baseUrl = resolveApiBaseUrl();
+        const result = await runProtectedAction(async (accessToken) => {
+          const response = await fetch(`${baseUrl}/api/v1/voice/consents/${encodeURIComponent(patientId)}`, {
+            headers: { authorization: `Bearer ${accessToken}`, "x-clinic-id": clinicId },
+          });
+          const payload = await response.json().catch(() => null);
+          return response.ok && payload?.success === true ? payload.data?.hasConsent : null;
+        });
+        if (!cancelled && typeof result === "boolean") setConsentOnFile(result);
+      } catch {
+        // Unknown: keep the after-recording consent step as the fallback.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [patientId, clinicId]);
+
+  async function confirmConsentBeforeRecording(): Promise<void> {
+    setIsConfirmingEarlyConsent(true);
+    setErrorText(null);
+    try {
+      await confirmConsentWithAuth();
+      setConsentOnFile(true);
+    } catch {
+      setErrorText("Consent confirmation failed. Please retry.");
+    } finally {
+      setIsConfirmingEarlyConsent(false);
+    }
+  }
+
   async function confirmConsentAndUpload(): Promise<void> {
     setConsentState("confirming");
     setErrorText(null);
@@ -746,11 +802,10 @@ export function VoiceCaptureScreen({
       setErrorText(`Record at least ${formatTime(MIN_RECAP_DURATION_SECONDS)} before upload.`);
       return;
     }
-    const durationMillisToPersist =
-      recorderState === "stopped" && recordingDurationMillis > 0
-        ? recordingDurationMillis
-        : audioState.durationMillis;
-    const durationToPersistSeconds = Math.max(1, Math.ceil(durationMillisToPersist / 1000));
+    const durationToPersistSeconds =
+      recorderState === "stopped" && recordingDurationSeconds > 0
+        ? recordingDurationSeconds
+        : Math.max(1, Math.ceil(audioState.durationMillis / 1000));
     const forceSyntheticFixture = process.env.EXPO_PUBLIC_FORCE_STAGING_VOICE_FIXTURE === "1";
 
     const uploadAttempt = uploadAttemptRef.current + 1;
@@ -903,18 +958,12 @@ export function VoiceCaptureScreen({
       );
       return;
     }
-    Alert.alert(
-      "Discard recording?",
-      "This deletes the recorded recap from this phone and starts over.",
-      [
-        { text: "Keep recording", style: "cancel" },
-        {
-          text: "Discard & Restart",
-          style: "destructive",
-          onPress: () => void handleRestart(),
-        },
-      ],
-    );
+    setDiscardDialog({
+      body: "This deletes the recorded recap from this phone and starts over.",
+      keepLabel: "Keep recording",
+      discardLabel: "Discard & Restart",
+      onDiscard: () => void handleRestart(),
+    });
   }
 
   async function handleDiscardAndLeave(): Promise<void> {
@@ -965,7 +1014,15 @@ export function VoiceCaptureScreen({
       <View style={styles.focalArea}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={recorderState === "idle" ? "Start recording" : "Recording in progress"}
+          accessibilityLabel={
+            recorderState === "idle"
+              ? "Start recording"
+              : recorderState === "stopped"
+                ? "Recording stopped"
+                : recorderState === "paused"
+                  ? "Recording paused"
+                  : "Recording in progress"
+          }
           testID="voice-capture-mic-button"
           onPress={() => {
             if (recorderState === "idle") {
@@ -1002,7 +1059,23 @@ export function VoiceCaptureScreen({
       </View>
 
       <View style={styles.controls}>
-        {recorderState === "idle" && (
+        {recorderState === "idle" && consentOnFile === false && (
+          <View style={styles.controlStack} testID="voice-capture-consent-first-card">
+            <Text style={[typography.label, styles.consentText]}>
+              Recording consent is needed before you record. Confirm that the patient has consented to recording and AI documentation, or go back and write the note by hand.
+            </Text>
+            <MeridianButton
+              label={isConfirmingEarlyConsent ? "Confirming..." : "Confirm consent"}
+              disabled={isConfirmingEarlyConsent}
+              onPress={() => {
+                void confirmConsentBeforeRecording();
+              }}
+              testID="voice-capture-consent-confirm-button"
+            />
+          </View>
+        )}
+
+        {recorderState === "idle" && consentOnFile !== false && (
           <MeridianButton
             label="Start Recording"
             onPress={() => {
@@ -1015,7 +1088,7 @@ export function VoiceCaptureScreen({
         {(recorderState === "recording" || recorderState === "paused") && (
           <View style={styles.controlStack}>
             <MeridianButton
-              label="Stop & Process Note"
+              label="Stop recording"
               onPress={() => {
                 void handleStop();
               }}
@@ -1077,15 +1150,6 @@ export function VoiceCaptureScreen({
         {recorderState === "stopped" && consentState === "not_required" && (
           <View style={styles.controlStack}>
             <MeridianButton
-              label={playbackStatus?.playing ? "Pause recording" : "Play recording"}
-              variant="secondary"
-              disabled={!recordingUri}
-              onPress={() => {
-                void handlePlaybackToggle();
-              }}
-              testID="voice-capture-play-recording-button"
-            />
-            <MeridianButton
               label={
                 uploadState === "uploading"
                   ? "Uploading..."
@@ -1099,6 +1163,15 @@ export function VoiceCaptureScreen({
               }}
               testID="voice-capture-upload-button"
             />
+            <MeridianButton
+              label={playbackStatus?.playing ? "Pause recording" : "Play recording"}
+              variant="secondary"
+              disabled={!recordingUri}
+              onPress={() => {
+                void handlePlaybackToggle();
+              }}
+              testID="voice-capture-play-recording-button"
+            />
             {!hasMinimumDuration ? (
               <Text style={[typography.label, styles.helperText]}>
                 Record at least {formatTime(MIN_RECAP_DURATION_SECONDS)} to enable upload.
@@ -1106,7 +1179,7 @@ export function VoiceCaptureScreen({
             ) : null}
             <MeridianButton
               label="Discard & Restart"
-              variant="ghost"
+              variant="secondary"
               onPress={confirmRestart}
               testID="voice-capture-discard-button"
             />
@@ -1128,11 +1201,56 @@ export function VoiceCaptureScreen({
           <Text style={[typography.label, styles.errorText]}>{errorText}</Text>
         )
       ) : null}
+
+      <Modal
+        transparent
+        animationType="fade"
+        visible={discardDialog !== null}
+        onRequestClose={() => setDiscardDialog(null)}
+      >
+        <View style={styles.dialogBackdrop}>
+          <View style={styles.dialogCard} testID="voice-capture-discard-dialog">
+            <Text style={styles.dialogTitle}>Discard recording?</Text>
+            <Text style={styles.dialogBody}>{discardDialog?.body}</Text>
+            <MeridianButton
+              label={discardDialog?.keepLabel ?? "Keep recording"}
+              onPress={() => setDiscardDialog(null)}
+              testID="voice-capture-discard-keep-button"
+            />
+            <MeridianButton
+              label={discardDialog?.discardLabel ?? "Discard recording"}
+              variant="destructive"
+              onPress={() => {
+                const confirm = discardDialog?.onDiscard;
+                setDiscardDialog(null);
+                confirm?.();
+              }}
+              testID="voice-capture-discard-confirm-button"
+            />
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  dialogBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.35)",
+    alignItems: "center",
+    justifyContent: "center",
+    padding: meridian.spacing.lg,
+  },
+  dialogCard: {
+    width: "100%",
+    borderRadius: 16,
+    backgroundColor: meridian.color.surface,
+    padding: meridian.spacing.lg,
+    gap: meridian.spacing.md,
+  },
+  dialogTitle: { ...typography.heading, color: meridian.color.text },
+  dialogBody: { ...typography.body, color: meridian.color.textSubtle },
   container: {
     flex: 1,
     backgroundColor: meridian.color.background,

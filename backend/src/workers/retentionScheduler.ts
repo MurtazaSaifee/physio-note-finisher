@@ -1,6 +1,6 @@
 import type { VoiceJobStore } from "../domain/voice/voiceJobService.js";
 import { defaultStore } from "../domain/voice/voiceJobService.js";
-import { registerRetentionWorker } from "./retentionWorker.js";
+import { runRetentionSweep } from "./retentionWorker.js";
 import { createLogger } from "../observability/logger.js";
 import type { RetentionPeriod } from "../domain/audio/retentionService.js";
 
@@ -40,26 +40,7 @@ export function startRetentionScheduler(
     }
     isRunning = true;
     try {
-      const worker = registerRetentionWorker(store, s3DeleteObject);
-      const clinicIds = new Set<string>();
-      const jobs = await store.findAll();
-      for (const job of jobs) {
-        clinicIds.add(job.clinicId);
-      }
-
-      for (const clinicId of clinicIds) {
-        const retentionPeriod = await resolveRetentionPeriod?.(clinicId) ?? "30d";
-        const result = await worker.runRetentionJob({
-          clinicId,
-          retentionPeriod,
-        });
-        if (result.deletedCount > 0) {
-          logger.info("retention.scheduler.batch_completed", {
-            clinicId,
-            deletedCount: result.deletedCount,
-          });
-        }
-      }
+      await runRetentionSweep({ store, s3DeleteObject, resolveRetentionPeriod });
     } catch (error) {
       logger.warn("retention.scheduler.tick_failed", {
         errorClass: error instanceof Error ? error.name : "UnknownError",

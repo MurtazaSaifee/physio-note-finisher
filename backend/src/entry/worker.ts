@@ -22,6 +22,7 @@ async function main(): Promise<void> {
     { PrismaVoiceJobStore },
     { resolveVoiceProviders },
     { startRetentionScheduler, stopRetentionScheduler },
+    { resolveClinicRetentionPeriod },
     { startSqsCalendarPoller },
     { startSqsExportPoller },
     { startSqsReminderPoller },
@@ -32,6 +33,7 @@ async function main(): Promise<void> {
     import("../domain/voice/voiceJobService.js"),
     import("../domain/voice/providers/providerRegistry.js"),
     import("../workers/retentionScheduler.js"),
+    import("../workers/retentionWorker.js"),
     import("../workers/sqsCalendarPoller.js"),
     import("../workers/sqsExportPoller.js"),
     import("../workers/sqsReminderPoller.js"),
@@ -60,6 +62,7 @@ async function main(): Promise<void> {
       intervalMs: schedulerConfig.retentionSchedulerIntervalMs,
       store: voiceJobStore,
       s3DeleteObject: deleteObject,
+      resolveRetentionPeriod: resolveClinicRetentionPeriod,
     });
     pollers.push({
       async stop() {

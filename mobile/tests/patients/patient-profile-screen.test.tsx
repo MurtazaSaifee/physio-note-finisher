@@ -28,7 +28,6 @@ vi.mock("react-native", () => ({
 import { TimelineCard } from "../../features/patients/components/TimelineCard";
 import { MeridianButton } from "../../features/ui/meridian/primitives";
 import { Alert } from "react-native";
-import { PriorSessionScreen } from "../../features/patients/screens/PriorSessionScreen";
 import { PatientListScreen } from "../../features/patients/screens/PatientListScreen";
 import { PatientProfileScreen } from "../../features/patients/screens/PatientProfileScreen";
 
@@ -218,6 +217,10 @@ const hookState = vi.hoisted(() => ({
       updatedAt: "2026-04-17T12:00:00.000Z",
     })),
   },
+  erasePatientMutation: {
+    isPending: false,
+    mutateAsync: vi.fn(async () => undefined),
+  },
   copyForwardMutation: {
     isPending: false,
     copyForward: vi.fn(async () => ({
@@ -248,6 +251,7 @@ vi.mock("../../features/patients/hooks/usePatients.js", () => ({
   useCreatePatient: vi.fn(() => hookState.createPatientMutation),
   useUpdatePatient: vi.fn(() => hookState.updatePatientMutation),
   useArchivePatient: vi.fn(() => hookState.archivePatientMutation),
+  useErasePatient: vi.fn(() => hookState.erasePatientMutation),
 }));
 
 vi.mock("../../features/patients/hooks/useCopyForward.js", () => ({
@@ -356,12 +360,11 @@ describe("patient mobile screens", () => {
 
     const text = collectText(renderer.toJSON());
     expect(text).toContain("Ada Lovelace");
-    expect(text).toContain("1990-01-23");
-    expect(text).toContain("female");
-    expect(text).toContain("1 Circuit Lane");
-    expect(text).toContain("Session timeline");
+    expect(text).toContain("Born 23 Jan 1990 · phone ends 0101");
+    expect(text).not.toContain("1 Circuit Lane");
+    expect(text).not.toContain("Session timeline");
     expect(text).toContain("Start documentation");
-    expect(text).toContain("View history");
+    expect(text).toContain("Jump to notes");
     expect(text).toContain("Schedule a visit");
     expect(text).toContain("Edit patient");
     expect(text).not.toContain("Save changes");
@@ -391,6 +394,58 @@ describe("patient mobile screens", () => {
     renderer.root.findByProps({ testID: "patient-profile-new-session-button" });
     renderer.root.findByProps({ testID: "patient-profile-create-appointment-row" });
     renderer.root.findByProps({ testID: "patient-profile-edit-row" });
+  });
+
+  it("keeps the identity cards behind a Details button", async () => {
+    const renderer = await render(<PatientProfileScreen patientId="patient-1" />);
+    expect(collectText(renderer.toJSON())).not.toContain("ada@example.com");
+
+    await act(async () => {
+      renderer.root.findByProps({ testID: "patient-profile-details-toggle-button" }).props.onPress();
+    });
+    const text = collectText(renderer.toJSON());
+    expect(text).toContain("ada@example.com");
+    expect(text).toContain("1 Circuit Lane");
+    expect(text).toContain("female");
+  });
+
+  it("pins the primary action in a bar outside the scrolling content", async () => {
+    const renderer = await render(<PatientProfileScreen patientId="patient-1" />);
+    const bar = renderer.root.findByProps({ testID: "patient-profile-action-bar" });
+    expect(bar.findAllByProps({ testID: "patient-profile-new-session-button" }).length).toBeGreaterThan(0);
+    const scroll = renderer.root.findByType("ScrollView");
+    expect(scroll.findAllByProps({ testID: "patient-profile-new-session-button" })).toHaveLength(0);
+  });
+
+  it("makes Restore the primary action for an archived patient and says so", async () => {
+    hookState.profile.data.archivedAt = "2026-04-17T12:00:00.000Z";
+    const renderer = await render(<PatientProfileScreen patientId="patient-1" />);
+    const buttons = renderer.root.findAllByType(MeridianButton);
+    expect(buttons.find((b) => b.props.testID === "patient-profile-restore-button")?.props.variant).toBe("primary");
+    expect(buttons.find((b) => b.props.testID === "patient-profile-new-session-button")?.props.variant).toBe("secondary");
+    expect(collectText(renderer.toJSON())).toContain("This patient is archived.");
+
+    await act(async () => {
+      renderer.root.findByProps({ testID: "patient-profile-restore-button" }).props.onPress();
+      await Promise.resolve();
+    });
+    expect(hookState.archivePatientMutation.mutateAsync).toHaveBeenCalledWith({
+      patientId: "patient-1",
+      archived: false,
+    });
+    expect(collectText(renderer.toJSON())).toContain("Patient restored.");
+  });
+
+  it("keeps Delete permanently apart under a Permanent label and Restore secondary in the form", async () => {
+    hookState.profile.data.archivedAt = "2026-04-17T12:00:00.000Z";
+    const renderer = await render(<PatientProfileScreen patientId="patient-1" />);
+    await act(async () => {
+      renderer.root.findByProps({ testID: "patient-profile-edit-row" }).props.onPress();
+    });
+    const buttons = renderer.root.findAllByType(MeridianButton);
+    expect(buttons.find((b) => b.props.testID === "patient-profile-archive-button")?.props.variant).toBe("secondary");
+    expect(buttons.find((b) => b.props.testID === "patient-profile-erase-button")?.props.variant).toBe("destructive");
+    expect(collectText(renderer.toJSON())).toContain("Permanent");
   });
 
   it.each(["draft", "reopened"] as const)("resumes the newest %s session from the profile", async (noteStatus) => {
@@ -437,6 +492,18 @@ describe("patient mobile screens", () => {
     } finally {
       hookState.timeline.data.items = originalItems;
     }
+  });
+
+  it("asks before leaving the profile with unsaved patient edits", async () => {
+    const onBack = vi.fn();
+    const renderer = await render(<PatientProfileScreen patientId="patient-1" onBack={onBack} />);
+    await act(async () => renderer.root.findByProps({ testID: "patient-profile-edit-row" }).props.onPress());
+    await act(async () => renderer.root.findByProps({ testID: "patient-profile-phone-input" }).props.onChangeText("999"));
+    await act(async () => renderer.root.findByProps({ testID: "patient-profile-back-button" }).props.onPress());
+    expect(onBack).not.toHaveBeenCalled();
+    expect(renderer.root.findByProps({ testID: "patient-profile-discard-card" })).toBeTruthy();
+    await act(async () => renderer.root.findByProps({ testID: "patient-profile-discard-button" }).props.onPress());
+    expect(onBack).toHaveBeenCalledTimes(1);
   });
 
   it("does not offer resume when all sessions are finalized and keeps new documentation primary", async () => {
@@ -555,10 +622,54 @@ describe("patient mobile screens", () => {
     });
   });
 
+  it("offers permanent deletion only for an archived patient", async () => {
+    const renderer = await render(<PatientProfileScreen patientId="patient-1" />);
+    await act(async () => {
+      renderer.root.findByProps({ testID: "patient-profile-edit-row" }).props.onPress();
+    });
+
+    expect(renderer.root.findAllByProps({ testID: "patient-profile-erase-button" })).toHaveLength(0);
+  });
+
+  it("deletes an archived patient permanently after a confirmation, then goes back", async () => {
+    hookState.profile.data.archivedAt = "2026-04-17T12:00:00.000Z";
+    const onBack = vi.fn();
+    const renderer = await render(<PatientProfileScreen patientId="patient-1" onBack={onBack} />);
+
+    await act(async () => {
+      renderer.root.findByProps({ testID: "patient-profile-edit-row" }).props.onPress();
+    });
+    await act(async () => {
+      renderer.root.findByProps({ testID: "patient-profile-erase-button" }).props.onPress();
+    });
+
+    expect(Alert.alert).toHaveBeenCalledWith(
+      "Delete Ada Lovelace permanently?",
+      expect.stringContaining("cannot be undone"),
+      expect.arrayContaining([
+        expect.objectContaining({ text: "Cancel", style: "cancel" }),
+        expect.objectContaining({ text: "Delete permanently", style: "destructive" }),
+      ]),
+    );
+    expect(hookState.erasePatientMutation.mutateAsync).not.toHaveBeenCalled();
+
+    const actions = vi.mocked(Alert.alert).mock.calls[0]?.[2];
+    await act(async () => {
+      actions?.[1]?.onPress?.();
+      await Promise.resolve();
+    });
+
+    expect(hookState.erasePatientMutation.mutateAsync).toHaveBeenCalledWith({
+      patientId: "patient-1",
+      confirmFullName: "Ada Lovelace",
+    });
+    expect(onBack).toHaveBeenCalled();
+  });
+
   it("uses user-facing export status chips in the clinical records list", async () => {
     hookState.exportRecords.data.records = [
       { sessionId: "session-2", action: "saved" },
-      { sessionId: "session-2", action: "shared" },
+      { sessionId: "session-2", action: "share_opened", createdAt: "2026-11-14T10:32:00.000Z" },
     ];
 
     const renderer = await render(
@@ -567,18 +678,40 @@ describe("patient mobile screens", () => {
 
     const text = collectText(renderer.toJSON());
     expect(text).toContain("Saved export");
-    expect(text).toContain("Shared export");
+    expect(text).toMatch(/Share sheet opened \d{1,2} Nov, \d{2}:\d{2}/);
+    expect(text).not.toContain("Shared export");
   });
 
-  it("keeps history and finalized records scannable with explicit note-status targets", async () => {
+  it("lists a finalized note once and keeps only unfinished notes in a separate list", async () => {
     const renderer = await render(
       <PatientProfileScreen patientId="patient-1" />,
     );
 
-    expect(
-      renderer.root.findByProps({ testID: "patient-profile-timeline-0-card" })
-        .findByProps({ testID: "patient-profile-timeline-0-status-pill" }),
-    ).toBeTruthy();
+    expect(collectText(renderer.toJSON())).not.toContain("Open notes");
+    expect(() =>
+      renderer.root.findByProps({ testID: "patient-profile-timeline-0-card" }),
+    ).toThrow();
+
+    hookState.timeline.data.items.push({
+      id: "session-3",
+      patientId: "patient-1",
+      sessionDate: "2026-04-19T12:34:56.000Z",
+      visitType: "follow-up",
+      noteStatus: "draft",
+      finalNotePreview: null,
+      patientSummaryPreview: null,
+    } as never);
+    try {
+      const withDraft = await render(<PatientProfileScreen patientId="patient-1" />);
+      expect(collectText(withDraft.toJSON())).toContain("Open notes");
+      expect(
+        withDraft.root
+          .findByProps({ testID: "patient-profile-timeline-0-card" })
+          .findByProps({ testID: "patient-profile-timeline-0-status-pill" }),
+      ).toBeTruthy();
+    } finally {
+      hookState.timeline.data.items.pop();
+    }
   });
 
   it("keeps finalized record status explicit inside the patient workspace", async () => {
@@ -590,21 +723,6 @@ describe("patient mobile screens", () => {
       renderer.root.findByProps({ testID: "patient-profile-record-0-card" })
         .findByProps({ testID: "patient-profile-record-0-status-pill" }),
     ).toBeTruthy();
-  });
-
-  it("keeps a prior-session review on an obvious patient-workspace back target", async () => {
-    const onBack = vi.fn();
-    const renderer = await render(
-      <PriorSessionScreen
-        patientId="patient-1"
-        sessionId="session-1"
-        onBack={onBack}
-      />,
-    );
-
-    renderer.root.findByProps({ testID: "prior-session-back-button" }).props.onPress();
-
-    expect(onBack).toHaveBeenCalledTimes(1);
   });
 
   it("opens timeline sessions from the timeline card press target", async () => {
@@ -625,7 +743,7 @@ describe("patient mobile screens", () => {
     expect(onOpenSession).toHaveBeenCalledWith("patient-1", "session-2");
   });
 
-  it("opens finalized timeline sessions in read-only preview", async () => {
+  it("opens a finalized record in read-only preview", async () => {
     const onOpenFinalizedRecord = vi.fn();
     const onOpenSession = vi.fn();
     const renderer = await render(
@@ -637,7 +755,7 @@ describe("patient mobile screens", () => {
     );
 
     await act(async () => {
-      renderer.root.findByProps({ accessibilityLabel: "View finalized note: follow-up" }).props.onPress();
+      renderer.root.findByProps({ testID: "patient-profile-record-0-card" }).props.onPress();
     });
 
     expect(onOpenFinalizedRecord).toHaveBeenCalledWith("patient-1", "session-2");
@@ -687,19 +805,4 @@ describe("patient mobile screens", () => {
     expect(onOpenSession).toHaveBeenCalledWith("patient-1", "session-2");
   });
 
-  it("renders a read-only prior-session panel with explicit copy-forward action", async () => {
-    const renderer = await render(
-      <PriorSessionScreen patientId="patient-1" sessionId="session-1" />,
-    );
-
-    const text = collectText(renderer.toJSON());
-    expect(text).toContain("Session date");
-    expect(text).toContain("Visit type");
-    expect(text).toContain("Note status");
-    expect(text).toContain("Final note");
-    expect(text).toContain("Patient summary");
-    expect(text).toContain("Prior plan");
-    expect(text).toContain("Carry-forward context");
-    expect(text).toContain("Copy forward");
-  });
 });

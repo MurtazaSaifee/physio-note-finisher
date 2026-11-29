@@ -141,6 +141,7 @@ const styles = StyleSheet.create({
   },
   screen: {
     flexGrow: 1,
+    backgroundColor: meridian.color.background,
     padding: meridian.spacing.lg,
     paddingBottom: meridian.spacing["2xl"],
   },

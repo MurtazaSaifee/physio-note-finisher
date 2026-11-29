@@ -395,7 +395,8 @@ describe("local runtime helpers", () => {
                   message: {
                     content: JSON.stringify({
                       subjective: "Local subjective from Sarvam",
-                      objective: "Local objective from Sarvam",
+                      // five checklist items, so the provider does not ask again for a fuller one
+                      objective: "Local objective from Sarvam\n- Effusion: ___\n- Gait: ___\n- Knee flexion (deg) R/L: ___ / ___\n- McMurray test: ___\n- KOOS score: ___",
                       assessment: "Local assessment from Sarvam",
                       plan: "Local plan from Sarvam",
                     }),

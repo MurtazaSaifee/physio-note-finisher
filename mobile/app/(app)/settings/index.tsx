@@ -19,11 +19,13 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useGetProfile } from "../../../features/settings/api/useGetProfile";
 import { useUpdateProfile } from "../../../features/settings/api/useUpdateProfile";
 import { useUpdateRetentionPolicy } from "../../../features/settings/api/useUpdateRetentionPolicy";
+import { getQueuedChanges } from "../../../features/offline/storage/queueStore";
 import { useAuth } from "../../../features/auth/providers/AuthProvider";
 import {
   MeridianButton,
   MeridianCard,
 } from "../../../features/ui/meridian/primitives";
+import { MeridianScreenHeader } from "../../../features/ui/meridian/ScreenHeader";
 import { meridian } from "../../../features/ui/meridian/tokens";
 import { typography } from "../../../features/ui/meridian/typography";
 import { getUserSafeErrorMessage } from "../../../features/ui/userFacingErrors";
@@ -51,8 +53,9 @@ export function ClinicalSettingsScreen({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [retentionStatus, setRetentionStatus] = useState<string | null>(null);
+  const [isLogoutConfirmVisible, setIsLogoutConfirmVisible] = useState(false);
 
-  const { control, handleSubmit, reset } = useForm<ProfileFormValues>({
+  const { control, handleSubmit, reset, formState: { isDirty } } = useForm<ProfileFormValues>({
     resolver: zodResolver(profileSchema),
     defaultValues: {
       firstName: "",
@@ -84,6 +87,7 @@ export function ClinicalSettingsScreen({
         firstName: values.firstName.trim(),
         lastName: values.lastName.trim(),
       });
+      reset(values);
       setStatusMessage("Profile updated.");
     } catch (error) {
       setErrorMessage(getUserSafeErrorMessage(error));
@@ -104,6 +108,7 @@ export function ClinicalSettingsScreen({
         contentContainerStyle={[styles.container, { paddingBottom: meridian.spacing.xl + insets.bottom }]}
         keyboardShouldPersistTaps="handled"
       >
+        <MeridianScreenHeader title="Profile" variant="root" />
         <View style={styles.profileHeader}>
           <View style={styles.avatar}>
             <Text style={styles.avatarText}>{initials}</Text>
@@ -119,7 +124,7 @@ export function ClinicalSettingsScreen({
         <MeridianCard>
           <View style={styles.cardStack}>
             <View>
-              <Text style={styles.sectionTitle}>Profile</Text>
+              <Text style={styles.sectionTitle}>Your details</Text>
               <Text style={styles.sectionSubtitle}>
                 Email stays fixed after account creation.
               </Text>
@@ -129,18 +134,6 @@ export function ClinicalSettingsScreen({
               <View style={styles.loadingRow}>
                 <ActivityIndicator color={meridian.color.primary} />
                 <Text style={styles.loadingText}>Loading profile...</Text>
-              </View>
-            ) : null}
-
-            {errorMessage ? (
-              <View style={styles.errorContainer}>
-                <Text style={styles.errorText}>{errorMessage}</Text>
-              </View>
-            ) : null}
-
-            {statusMessage ? (
-              <View style={styles.statusContainer}>
-                <Text style={styles.statusText}>{statusMessage}</Text>
               </View>
             ) : null}
 
@@ -178,18 +171,22 @@ export function ClinicalSettingsScreen({
             <MeridianButton
               label={isBusy ? "Saving..." : "Save Changes"}
               onPress={submit}
-              disabled={isBusy || profile.isLoading}
+              disabled={isBusy || profile.isLoading || !isDirty}
               testID="settings-save-button"
             />
 
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Log out"
-              testID="settings-logout-button"
-              onPress={() => void signOut()}
-            >
-              <Text style={styles.logoutText}>Log Out</Text>
-            </Pressable>
+            {statusMessage ? (
+              <View style={styles.statusContainer} accessibilityLiveRegion="polite">
+                <Text style={styles.statusText}>{statusMessage}</Text>
+              </View>
+            ) : null}
+
+            {errorMessage ? (
+              <View style={styles.errorContainer} accessibilityLiveRegion="polite">
+                <Text style={styles.errorText}>{errorMessage}</Text>
+              </View>
+            ) : null}
+
           </View>
         </MeridianCard>
 
@@ -204,7 +201,7 @@ export function ClinicalSettingsScreen({
 
             <MeridianButton
               label="Change Password"
-              variant="primary"
+              variant="secondary"
               onPress={onOpenPasswordChange}
               testID="settings-change-password-button"
             />
@@ -224,12 +221,6 @@ export function ClinicalSettingsScreen({
               <View style={styles.loadingRow}>
                 <ActivityIndicator color={meridian.color.primary} />
                 <Text style={styles.loadingText}>Loading preferences...</Text>
-              </View>
-            ) : null}
-
-            {retentionStatus ? (
-              <View style={styles.statusContainer}>
-                <Text style={styles.statusText}>{retentionStatus}</Text>
               </View>
             ) : null}
 
@@ -283,6 +274,12 @@ export function ClinicalSettingsScreen({
               ))}
             </View>
 
+            {retentionStatus ? (
+              <View style={styles.statusContainer} accessibilityLiveRegion="polite">
+                <Text style={styles.statusText}>{retentionStatus}</Text>
+              </View>
+            ) : null}
+
             {profile.data?.audioRetentionPeriod === "forever" ? (
               <View style={styles.banner}>
                 <Text style={styles.bannerText}>
@@ -296,6 +293,41 @@ export function ClinicalSettingsScreen({
 
         <View style={styles.footer}>
           <Text style={styles.version}>App Version 0.1.0</Text>
+        </View>
+
+        <View style={styles.logoutGroup}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Log out"
+            testID="settings-logout-button"
+            onPress={() => setIsLogoutConfirmVisible(true)}
+          >
+            <Text style={styles.logoutText}>Log Out</Text>
+          </Pressable>
+          {isLogoutConfirmVisible ? (
+            <View style={styles.cardStack} testID="settings-logout-confirm-card">
+              <Text style={styles.sectionTitle}>Log out?</Text>
+              {getQueuedChanges().length > 0 ? (
+                <Text style={styles.sectionSubtitle}>
+                  {getQueuedChanges().length === 1
+                    ? "1 note is still waiting to send and will be deleted from this phone."
+                    : `${getQueuedChanges().length} notes are still waiting to send and will be deleted from this phone.`}
+                </Text>
+              ) : null}
+              <MeridianButton
+                label="Stay signed in"
+                variant="secondary"
+                onPress={() => setIsLogoutConfirmVisible(false)}
+                testID="settings-logout-cancel-button"
+              />
+              <MeridianButton
+                label="Log out"
+                variant="destructive"
+                onPress={() => void signOut()}
+                testID="settings-logout-confirm-button"
+              />
+            </View>
+          ) : null}
         </View>
       </ScrollView>
     </KeyboardAvoidingView>
@@ -443,11 +475,18 @@ const styles = StyleSheet.create({
     color: meridian.color.destructive,
     marginTop: meridian.spacing.xs,
   },
+  logoutGroup: {
+    gap: meridian.spacing.md,
+    borderTopWidth: 1,
+    borderTopColor: meridian.color.border,
+    paddingTop: meridian.spacing.md,
+  },
   logoutText: {
     ...typography.label,
     color: meridian.color.destructive,
     textAlign: "center",
-    paddingVertical: meridian.spacing.sm,
+    paddingVertical: meridian.spacing.md,
+    minHeight: meridian.touchTarget.hit,
   },
   loadingRow: {
     alignItems: "center",

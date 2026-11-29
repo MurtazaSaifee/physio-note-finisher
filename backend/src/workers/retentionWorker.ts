@@ -4,6 +4,7 @@ import {
   deleteAudioAndTranscript,
   type RetentionPeriod,
 } from "../domain/audio/retentionService.js";
+import { prisma } from "../data/prismaClient.js";
 import { createLogger } from "../observability/logger.js";
 
 const logger = createLogger({ component: "retentionWorker" });
@@ -20,13 +21,81 @@ export type RetentionWorker = {
   }): Promise<RetentionJobResult>;
 };
 
-async function getUniqueClinicIds(store: VoiceJobStore): Promise<string[]> {
-  const ids = new Set<string>();
-  const jobs = await store.findAll();
-  for (const job of jobs) {
-    ids.add(job.clinicId);
+const RETENTION_BATCH_SIZE = 100;
+const CLINIC_PAGE_SIZE = 100;
+const RETENTION_PERIODS = new Set<RetentionPeriod>(["7d", "30d", "90d", "forever"]);
+
+async function* clinicIdPages(store: VoiceJobStore): AsyncGenerator<string[]> {
+  let afterClinicId: string | undefined;
+  for (;;) {
+    const page = await store.listClinicIds({ afterClinicId, limit: CLINIC_PAGE_SIZE });
+    if (page.length === 0) {
+      return;
+    }
+    yield page;
+    afterClinicId = page[page.length - 1];
   }
-  return Array.from(ids);
+}
+
+async function getAllClinicIds(store: VoiceJobStore): Promise<string[]> {
+  const ids: string[] = [];
+  for await (const page of clinicIdPages(store)) {
+    ids.push(...page);
+  }
+  return ids;
+}
+
+/** A clinic's retention period is its first clinician's setting. */
+export async function resolveClinicRetentionPeriod(
+  clinicId: string,
+): Promise<RetentionPeriod | undefined> {
+  const clinician = await prisma.user.findFirst({
+    where: { clinicId },
+    orderBy: { createdAt: "asc" },
+    select: { audioRetentionPeriod: true },
+  });
+  const period = clinician?.audioRetentionPeriod as RetentionPeriod | undefined;
+  return period && RETENTION_PERIODS.has(period) ? period : undefined;
+}
+
+export type RetentionSweepOptions = {
+  store: VoiceJobStore;
+  s3DeleteObject?: ((keyOrUrl: string) => Promise<void>) | undefined;
+  resolveRetentionPeriod?: ((clinicId: string) => Promise<RetentionPeriod | undefined>) | undefined;
+  /** Caps the work per clinic in one sweep; the next sweep continues. */
+  maxBatchesPerClinic?: number;
+};
+
+/**
+ * Deletes expired audio, transcripts and drafts across all clinics, a page
+ * of clinics and a batch of jobs at a time, so memory and run time stay
+ * bounded however much data there is. Used by the in-process scheduler and
+ * by the scheduled worker Lambda.
+ */
+export async function runRetentionSweep(
+  options: RetentionSweepOptions,
+): Promise<{ clinicCount: number; deletedCount: number }> {
+  const worker = registerRetentionWorker(options.store, options.s3DeleteObject);
+  const maxBatches = options.maxBatchesPerClinic ?? 10;
+  let clinicCount = 0;
+  let deletedCount = 0;
+
+  for await (const page of clinicIdPages(options.store)) {
+    for (const clinicId of page) {
+      clinicCount += 1;
+      const retentionPeriod = (await options.resolveRetentionPeriod?.(clinicId)) ?? "30d";
+      for (let batch = 0; batch < maxBatches; batch += 1) {
+        const result = await worker.runRetentionJob({ clinicId, retentionPeriod });
+        deletedCount += result.deletedCount;
+        if (result.deletedCount < RETENTION_BATCH_SIZE) {
+          break;
+        }
+      }
+    }
+  }
+
+  logger.info("retention.sweep_completed", { clinicCount, deletedCount });
+  return { clinicCount, deletedCount };
 }
 
 export function registerRetentionWorker(
@@ -39,14 +108,14 @@ export function registerRetentionWorker(
         return { deletedCount: 0, clinicId };
       }
 
-      const clinicIds = clinicId ? [clinicId] : await getUniqueClinicIds(store);
+      const clinicIds = clinicId ? [clinicId] : await getAllClinicIds(store);
       let totalDeleted = 0;
 
       for (const targetClinicId of clinicIds) {
         const expired = await getExpiredAudioRecords({
           clinicId: targetClinicId,
           retentionPeriod,
-          batchSize: 100,
+          batchSize: RETENTION_BATCH_SIZE,
           store,
         });
 

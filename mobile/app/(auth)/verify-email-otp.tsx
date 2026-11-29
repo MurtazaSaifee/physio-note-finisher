@@ -19,7 +19,7 @@ import {
 } from "../../features/ui/meridian/primitives";
 import { meridian } from "../../features/ui/meridian/tokens";
 import { typography } from "../../features/ui/meridian/typography";
-import { getUserSafeErrorMessage } from "../../features/ui/userFacingErrors";
+import { getCodeErrorMessage, getUserSafeErrorMessage } from "../../features/ui/userFacingErrors";
 import type { OtpSendResponse } from "../../../shared/contracts/auth";
 
 const otpSchema = z.object({
@@ -48,7 +48,7 @@ export function VerifyEmailOtpScreen({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
-  const { control, handleSubmit } = useForm<OtpFormValues>({
+  const { control, handleSubmit, setValue } = useForm<OtpFormValues>({
     resolver: zodResolver(otpSchema),
     defaultValues: {
       code: "",
@@ -76,8 +76,9 @@ export function VerifyEmailOtpScreen({
         code: values.code,
       });
       await onVerified(tokens);
-    } catch {
-      setErrorMessage("Invalid verification code. Please try again.");
+    } catch (error) {
+      setErrorMessage(getCodeErrorMessage(error));
+      setValue("code", "");
     }
   });
 
@@ -275,7 +276,7 @@ const styles = StyleSheet.create({
     position: "relative",
   },
   spinnerOverlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -306,6 +307,11 @@ function applyOtpSendResult(
     callbacks.onError(
       `Wait ${result.retryAfterSeconds ?? 60}s before requesting another code.`,
     );
+    return;
+  }
+
+  if (result.error === "otp_daily_limit_reached") {
+    callbacks.onError("Too many codes have been sent to this email today. Try again tomorrow.");
     return;
   }
 

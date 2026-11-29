@@ -136,7 +136,7 @@ describe("read-only note preview", () => {
     expect(text).toContain("Ada Lovelace");
     expect(text).toContain("follow-up");
     expect(text).toContain("finalized");
-    expect(text).toContain("Apr 17, 2026");
+    expect(text).toContain("17 Apr 2026");
     expect(text).not.toContain("4/17/2026");
     expect(text).toContain("Full note text");
     expect(text).toContain("Summary text");
@@ -180,11 +180,31 @@ describe("read-only note preview", () => {
       testID: "read-only-preview-create-draft-button",
     });
 
-    expect(createDraftButton.props.accessibilityLabel).toBe("Create new draft from this session");
+    expect(createDraftButton.props.accessibilityLabel).toBe("New draft from this note");
     await act(async () => {
       createDraftButton.props.onPress();
     });
-    expect(onCreateNewDraftFromSession).toHaveBeenCalledOnce();
+    expect(onCreateNewDraftFromSession).toHaveBeenCalledWith({
+      sessionId: "session-1",
+      sessionDate: "2026-04-17T12:34:56.000Z",
+      plan: "",
+      assessment: "",
+    });
+  });
+
+  it("opens the note's history from the preview", async () => {
+    const onViewHistory = vi.fn();
+    let renderer: TestRenderer.ReactTestRenderer | undefined;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <ReadOnlyNotePreviewScreen patientId="patient-1" sessionId="session-1" onViewHistory={onViewHistory} />,
+      );
+      await Promise.resolve();
+    });
+    await act(async () => {
+      renderer!.root.findByProps({ testID: "read-only-preview-history-button" }).props.onPress();
+    });
+    expect(onViewHistory).toHaveBeenCalledWith("session-1");
   });
 
   it.each(["not-a-date", null] as const)(

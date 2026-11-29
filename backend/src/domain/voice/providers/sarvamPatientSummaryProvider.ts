@@ -3,7 +3,20 @@ import { z } from "zod";
 import type { PatientSummaryProvider, GenerateSummaryInput, PatientSummaryDraft } from "./providerTypes.js";
 import { SarvamLlmError, isRetryableHttpStatus } from "./providerErrors.js";
 import { buildSarvamHeaders, parseSarvamApiErrorDetails } from "./sarvamApi.js";
-import { buildSummarySystemPrompt, buildSummaryUserPrompt } from "../prompts/patientSummaryPrompt.js";
+import {
+  buildSummaryRepairRequest,
+  buildSummarySystemPrompt,
+  buildSummaryUserPrompt,
+  summaryProblems,
+  unexplainedClinicalWords,
+} from "../prompts/patientSummaryPrompt.js";
+
+type SummaryText = { message: string; safetyNote?: string | null; followUp?: string | null };
+
+// Each unexplained word counts, so a repair that explains two of three is kept.
+function problemCount(draft: SummaryText, plan: string): number {
+  return summaryProblems(draft, plan).length + unexplainedClinicalWords(`${draft.message}\n${draft.safetyNote ?? ""}`).length;
+}
 
 const SARVAM_CHAT_URL = "https://api.sarvam.ai/v1/chat/completions";
 
@@ -85,6 +98,24 @@ function parseSummaryContent(raw: unknown, requestId: string | null): PatientSum
   };
 }
 
+/**
+ * With no examination results in the note, a sentence like "Today we checked
+ * your back and found stiffness" is invented, and the model writes one
+ * however the prompt asks it not to. Drop any sentence that reports an
+ * examination when the confirmed Objective is empty.
+ */
+const EXAMINATION_SENTENCE =
+  /\b(we|i)\b[^.!?]{0,30}\b(found|saw|noted|noticed|checked|observed|examined|measured|tested|recorded)\b|\btoday's (tests?|examination)\b/i;
+
+export function withoutUnrecordedFindings(message: string, objective: string): string {
+  if (objective.trim()) return message;
+  const sentences = message.match(/[^.!?]+[.!?]+(\s+|$)|[^.!?]+$/g) ?? [message];
+  return sentences
+    .filter((sentence) => !EXAMINATION_SENTENCE.test(sentence))
+    .join("")
+    .trim();
+}
+
 export function createSarvamPatientSummaryProvider(
   apiKey: string,
   options: SarvamPatientSummaryProviderOptions = {},
@@ -92,67 +123,89 @@ export function createSarvamPatientSummaryProvider(
   const model = options.model ?? SARVAM_MODEL;
   const temperature = options.temperature ?? SARVAM_TEMPERATURE;
 
+  type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
+
+  async function requestSummary(messages: ChatMessage[]): Promise<{ draft: PatientSummaryDraft; content: string }> {
+    const body = JSON.stringify({
+      model,
+      messages,
+      reasoning_effort: null,
+      response_format: patientSummaryResponseFormat,
+      temperature,
+      top_p: 1.0,
+      max_tokens: 1024,
+      stream: false,
+    });
+
+    let response: Response;
+    try {
+      response = await fetch(SARVAM_CHAT_URL, {
+        method: "POST",
+        redirect: "error",
+        headers: buildSarvamHeaders(apiKey, {
+          "Content-Type": "application/json",
+        }),
+        body,
+      });
+    } catch {
+      throw new SarvamLlmError("Sarvam patient summary request failed", "network_error", null, true);
+    }
+
+    if (!response.ok) {
+      const errorDetails = await parseSarvamApiErrorDetails(response);
+      throw new SarvamLlmError(
+        `Sarvam patient summary request failed (${response.status})`,
+        errorDetails.code,
+        errorDetails.requestId,
+        isRetryableHttpStatus(response.status),
+      );
+    }
+
+    const result = await response.json() as Record<string, unknown>;
+    const requestId = typeof result.id === "string" ? result.id : null;
+
+    const choices = result.choices;
+    if (!Array.isArray(choices) || choices.length === 0) {
+      throw new SarvamLlmError("LLM response has no choices", "empty_response", requestId, true);
+    }
+
+    const message = (choices[0] as Record<string, unknown>)?.message as Record<string, unknown> | undefined;
+    const content = typeof message?.content === "string" ? message.content : null;
+
+    if (!content) {
+      throw new SarvamLlmError("LLM response has no message content", "empty_content", requestId, true);
+    }
+
+    return { draft: parseSummaryContent(content, requestId), content };
+  }
+
   return {
     async generatePatientSummary(input: GenerateSummaryInput): Promise<PatientSummaryDraft> {
-      const body = JSON.stringify({
-        model,
-        messages: [
-          { role: "system", content: buildSummarySystemPrompt() },
-          { role: "user", content: buildSummaryUserPrompt(input) },
-        ],
-        reasoning_effort: null,
-        response_format: patientSummaryResponseFormat,
-        temperature,
-        top_p: 1.0,
-        max_tokens: 1024,
-        stream: false,
-      });
+      const messages: ChatMessage[] = [
+        { role: "system", content: buildSummarySystemPrompt() },
+        { role: "user", content: buildSummaryUserPrompt(input) },
+      ];
+      const first = await requestSummary(messages);
+      let draft = first.draft;
 
-      let response: Response;
-      try {
-        response = await fetch(SARVAM_CHAT_URL, {
-          method: "POST",
-          redirect: "error",
-          headers: buildSarvamHeaders(apiKey, {
-            "Content-Type": "application/json",
-          }),
-          body,
-        });
-      } catch (err) {
-        throw new SarvamLlmError(
-          "Sarvam patient summary request failed",
-          "network_error",
-          null,
-          true,
-        );
+      // Now and then the model stops after a sentence or two, or copies the
+      // plan's clinical words ("isometric holds"). Ask once for a repair, and
+      // keep it only if it has fewer problems than the first draft.
+      const plan = input.validatedSoap.plan;
+      const problems = summaryProblems(draft, plan);
+      if (problems.length > 0) {
+        try {
+          const repaired = await requestSummary([
+            ...messages,
+            { role: "assistant", content: first.content },
+            { role: "user", content: buildSummaryRepairRequest(problems) },
+          ]);
+          if (problemCount(repaired.draft, plan) < problemCount(draft, plan)) draft = repaired.draft;
+        } catch {
+          // the first draft is still a valid summary
+        }
       }
-
-      if (!response.ok) {
-        const errorDetails = await parseSarvamApiErrorDetails(response);
-        throw new SarvamLlmError(
-          `Sarvam patient summary request failed (${response.status})`,
-          errorDetails.code,
-          errorDetails.requestId,
-          isRetryableHttpStatus(response.status),
-        );
-      }
-
-      const result = await response.json() as Record<string, unknown>;
-      const requestId = typeof result.id === "string" ? result.id : null;
-
-      const choices = result.choices;
-      if (!Array.isArray(choices) || choices.length === 0) {
-        throw new SarvamLlmError("LLM response has no choices", "empty_response", requestId, true);
-      }
-
-      const content = (choices[0] as Record<string, unknown>)?.message as Record<string, unknown> | undefined;
-      const contentStr = typeof content?.content === "string" ? content.content : null;
-
-      if (!contentStr) {
-        throw new SarvamLlmError("LLM response has no message content", "empty_content", requestId, true);
-      }
-
-      return parseSummaryContent(contentStr, requestId);
+      return { ...draft, message: withoutUnrecordedFindings(draft.message, input.validatedSoap.objective) };
     },
   };
 }

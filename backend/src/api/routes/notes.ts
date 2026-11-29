@@ -29,6 +29,7 @@ import type {
   CreateManualNoteRequest,
   SaveManualNoteRequest,
 } from "../../../../shared/contracts/notes.js";
+import { dbStringArray } from "../../data/dbValues.js";
 
 function readCorrelationId(
   headerValue: string | string[] | undefined,
@@ -131,6 +132,13 @@ function sendNoteError(reply: FastifyReply, error: unknown): FastifyReply | null
     return reply.code(409).send({ error: "Note already finalized" });
   }
 
+  if (error instanceof noteService.NoteHasUnfilledBlanksError) {
+    return reply.code(422).send({
+      error: "Fill in or delete the ___ items before finalizing",
+      blankCount: error.blankCount,
+    });
+  }
+
   return null;
 }
 
@@ -183,7 +191,7 @@ async function readPatientConditionTags(
       return undefined;
     }
 
-    return patient.conditionTags;
+    return dbStringArray(patient.conditionTags, "Patient.conditionTags");
   } catch {
     return undefined;
   }

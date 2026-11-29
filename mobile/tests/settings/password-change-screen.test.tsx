@@ -72,9 +72,22 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+import { takeSignInNotice } from "../../features/auth/sessionNotice";
 import { PasswordChangeScreen } from "../../app/(app)/settings/password";
 
+function isInsideScrollView(node: { parent: any }): boolean {
+  for (let current = node.parent; current; current = current.parent) {
+    if (current.type === "ScrollView") return true;
+  }
+  return false;
+}
+
 describe("PasswordChangeScreen", () => {
+  it("keeps Save Password outside the scrolling form so the keyboard cannot hide it", async () => {
+    const renderer = await render(<PasswordChangeScreen onBack={vi.fn()} />);
+    expect(isInsideScrollView(renderer.root.findByProps({ testID: "password-save-button" }))).toBe(false);
+  });
+
   it("uses verification-code language instead of an unexplained OTP acronym", async () => {
     const renderer = await render(<PasswordChangeScreen onBack={vi.fn()} />);
     const text = JSON.stringify(renderer.toJSON());
@@ -118,6 +131,26 @@ describe("PasswordChangeScreen", () => {
       renderer.root.findByProps({ testID: "password-confirmpassword-input" }).props
         .secureTextEntry,
     ).toBe(false);
+  });
+
+  it("warns before, then leaves a sign-in message after the password changes", async () => {
+    const renderer = await render(<PasswordChangeScreen onBack={vi.fn()} />);
+    expect(JSON.stringify(renderer.toJSON())).toContain("Changing your password signs you out.");
+    expect(JSON.stringify(renderer.toJSON())).toContain("Use at least 12 characters");
+
+    const field = (testID: string) =>
+      renderer.root.findAllByProps({ testID }).find((node) => typeof node.props.onChangeText === "function")!;
+    const confirm = () => field("password-confirmpassword-input");
+    expect(confirm().props.returnKeyType).toBe("done");
+    await act(async () => {
+      field("password-code-input").props.onChangeText("123456");
+      field("password-newpassword-input").props.onChangeText("correct horse battery");
+      confirm().props.onChangeText("correct horse battery");
+    });
+    await act(async () => {
+      await confirm().props.onSubmitEditing();
+    });
+    expect(takeSignInNotice()).toBe("Password changed. Sign in with your new password.");
   });
 
   it("shows resend limits after the first code send", async () => {

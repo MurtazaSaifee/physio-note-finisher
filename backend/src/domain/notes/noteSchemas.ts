@@ -8,10 +8,18 @@ const templateCategorySchema = z
 const templateSourceSchema = z.enum(["built_in", "custom"]);
 const templateApplyModeSchema = z.enum(["fillBlank", "replaceAll"]);
 
+/**
+ * Longest SOAP section or transcript accepted. A 5-minute dictation is
+ * about 5,000 characters, so this is generous; it caps how much text one
+ * request can send to the (paid) language model.
+ */
+export const MAX_CLINICAL_TEXT_CHARS = 20_000;
+
 const optionalTextSchema = z
   .string()
   .trim()
   .min(1)
+  .max(MAX_CLINICAL_TEXT_CHARS)
   .or(z.literal(""))
   .or(z.null())
   .transform((value) => (value === "" ? null : value));
@@ -28,7 +36,7 @@ export const soapSectionsSchema = z
 export const createManualNoteSchema = z
   .object({
     startedAt: z.string().datetime({ offset: true }),
-    visitType: z.string().trim().min(1),
+    visitType: z.string().trim().min(1).max(120),
     sections: soapSectionsSchema,
     templateKey: z.string().trim().min(1).optional().nullable(),
     templateApplyMode: templateApplyModeSchema.optional().nullable(),
@@ -104,8 +112,8 @@ export const customTemplateSectionsSchema = z
 
 export const createCustomTemplateSchema = z
   .object({
-    name: z.string().trim().min(1),
-    categories: z.array(templateCategorySchema).min(1),
+    name: z.string().trim().min(1).max(120),
+    categories: z.array(templateCategorySchema).min(1).max(20),
     sections: customTemplateSectionsSchema,
     source: templateSourceSchema.optional(),
     applyMode: templateApplyModeSchema.optional(),
@@ -116,8 +124,8 @@ export const createCustomTemplateSchema = z
 
 export const updateCustomTemplateSchema = z
   .object({
-    name: z.string().trim().min(1).optional(),
-    categories: z.array(templateCategorySchema).min(1).optional(),
+    name: z.string().trim().min(1).max(120).optional(),
+    categories: z.array(templateCategorySchema).min(1).max(20).optional(),
     sections: customTemplateSectionsSchema.optional(),
     source: templateSourceSchema.optional(),
     applyMode: templateApplyModeSchema.optional(),

@@ -70,7 +70,8 @@ describe("Forgot Password Flow", () => {
       payload: { email: "unknown@example.com" },
     });
     expect(unknown.statusCode).toBe(200);
-    expect(unknown.json()).toEqual({ sent: true });
+    // Same shape as a real first send, so the reply does not reveal that no account exists.
+    expect(unknown.json()).toEqual({ sent: true, remainingResends: 3, retryAfterSeconds: 60 });
   });
 
   it("limits forgot-password resends to 3 after the initial code and enforces a 60 second cooldown", async () => {
@@ -156,7 +157,7 @@ describe("Forgot Password Flow", () => {
       payload: {
         email: "test@example.com",
         code,
-        newPassword: "NewPassword123!",
+        newPassword: "A new clinic phrase 2026",
       },
     });
 
@@ -176,7 +177,7 @@ describe("Forgot Password Flow", () => {
       url: "/api/v1/auth/login",
       payload: {
         email: "test@example.com",
-        password: "NewPassword123!",
+        password: "A new clinic phrase 2026",
       },
     });
     expect(newLogin.statusCode).toBe(200);
@@ -199,7 +200,7 @@ describe("Forgot Password Flow", () => {
       payload: {
         email: "test@example.com",
         code,
-        newPassword: "NewPassword123!",
+        newPassword: "A new clinic phrase 2026",
       },
     });
 
@@ -220,7 +221,7 @@ describe("Forgot Password Flow", () => {
       payload: {
         email: "test@example.com",
         code: "000000",
-        newPassword: "NewPassword123!",
+        newPassword: "A new clinic phrase 2026",
       },
     });
 

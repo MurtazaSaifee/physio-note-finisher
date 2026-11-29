@@ -117,10 +117,16 @@ describe("useSyncStatus", () => {
     const { resetSyncState } = await import("../../features/offline/services/syncService.js");
     clearQueue();
     resetSyncState();
+    // Offline, so the hook does not start a sync on mount and each test
+    // controls when replay runs.
+    const { setConnectivityState } = await import("../../features/offline/services/connectivity.js");
+    setConnectivityState(false);
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     vi.restoreAllMocks();
+    const { setConnectivityState } = await import("../../features/offline/services/connectivity.js");
+    setConnectivityState(true);
   });
 
   it("returns pendingCount=0 when queue is empty", async () => {
@@ -247,49 +253,6 @@ describe("useSyncStatus", () => {
   });
 });
 
-describe("PendingSyncPill", () => {
-  afterEach(() => {
-    vi.clearAllMocks();
-  });
-
-  it("renders 'Pending sync' text when syncStatus is 'pending'", async () => {
-    const { PendingSyncPill } = await import("../../features/offline/components/PendingSyncPill.js");
-    let renderer: TestRenderer.ReactTestRenderer | undefined;
-    await act(async () => {
-      renderer = TestRenderer.create(
-        React.createElement(PendingSyncPill, { syncStatus: "pending" }),
-      );
-      await Promise.resolve();
-    });
-
-    const json = renderer?.toJSON();
-    expect(json).not.toBeNull();
-
-    function collectText(node: TestRenderer.ReactTestRendererJSON | null): string {
-      if (!node) return "";
-      if (typeof node === "string") return node;
-      const children = node.children ?? [];
-      return children.map((child) => (typeof child === "string" ? child : collectText(child))).join("");
-    }
-
-    expect(collectText(json ?? null)).toContain("Pending sync");
-  });
-
-  it("does not render when syncStatus is 'synced'", async () => {
-    const { PendingSyncPill } = await import("../../features/offline/components/PendingSyncPill.js");
-    let renderer: TestRenderer.ReactTestRenderer | undefined;
-    await act(async () => {
-      renderer = TestRenderer.create(
-        React.createElement(PendingSyncPill, { syncStatus: "synced" }),
-      );
-      await Promise.resolve();
-    });
-
-    const json = renderer?.toJSON();
-    expect(json).toBeNull();
-  });
-});
-
 describe("SyncOverlay", () => {
   afterEach(() => {
     vi.clearAllMocks();
@@ -315,8 +278,7 @@ describe("SyncOverlay", () => {
     }
 
     const text = collectText(renderer?.toJSON() ?? null);
-    expect(text).toContain("Syncing");
-    expect(text).toContain("1 of 2");
+    expect(text).toContain("Sending 2 changes");
   });
 
   it("is hidden when sync completes", async () => {

@@ -28,7 +28,7 @@ appId: ${APP_ID}
 - tapOn:
     id: patient-profile-create-appointment-row
 - tapOn:
-    id: new-appointment-duration-30-chip
+    id: new-appointment-duration-45-chip
 - tapOn:
     id: new-appointment-create-button
 - extendedWaitUntil:

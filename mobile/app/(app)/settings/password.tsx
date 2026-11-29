@@ -1,6 +1,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Eye, EyeOff } from "lucide-react-native";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 import {
   ActivityIndicator,
@@ -22,20 +22,22 @@ import {
   MeridianButton,
   MeridianCard,
   MeridianInput,
+  type MeridianInputRef,
 } from "../../../features/ui/meridian/primitives";
-import { MeridianBackButton } from "../../../features/ui/meridian/BackButton";
+import { MeridianScreenHeader } from "../../../features/ui/meridian/ScreenHeader";
 import { meridian } from "../../../features/ui/meridian/tokens";
 import { typography } from "../../../features/ui/meridian/typography";
-import { getUserSafeErrorMessage } from "../../../features/ui/userFacingErrors";
-import type { OtpSendResponse } from "../../../../shared/contracts/auth";
+import { getCodeErrorMessage, getUserSafeErrorMessage } from "../../../features/ui/userFacingErrors";
+import { setSignInNotice } from "../../../features/auth/sessionNotice";
+import { PASSWORD_RULES_HINT, passwordProblem, type OtpSendResponse } from "../../../../shared/contracts/auth";
 
 const passwordResetSchema = z
   .object({
     code: z.string().regex(/^\d{6}$/, "Enter the 6-digit code"),
-    newPassword: z
-      .string()
-      .min(8, "Password must have at least 8 characters")
-      .max(128),
+    newPassword: z.string().superRefine((value, ctx) => {
+      const problem = passwordProblem(value);
+      if (problem) ctx.addIssue({ code: z.ZodIssueCode.custom, message: problem });
+    }),
     confirmPassword: z.string().min(1, "Confirm the new password"),
   })
   .refine((value) => value.newPassword === value.confirmPassword, {
@@ -66,7 +68,10 @@ export function PasswordChangeScreen({
   const [secondsRemaining, setSecondsRemaining] = useState(0);
   const [remainingResends, setRemainingResends] = useState(OTP_RESEND_LIMIT);
 
-  const { control, handleSubmit, reset } = useForm<PasswordResetFormValues>({
+  const newPasswordRef = useRef<MeridianInputRef>(null);
+  const confirmPasswordRef = useRef<MeridianInputRef>(null);
+
+  const { control, handleSubmit, reset, setValue } = useForm<PasswordResetFormValues>({
     resolver: zodResolver(passwordResetSchema),
     defaultValues: {
       code: "",
@@ -125,9 +130,12 @@ export function PasswordChangeScreen({
       reset();
       setCodeSent(false);
       setStatusMessage("Password changed.");
+      // The password change ends every session, so say so on the sign-in screen.
+      setSignInNotice("Password changed. Sign in with your new password.");
       await signOut();
-    } catch {
-      setErrorMessage("Invalid verification code. Please try again.");
+    } catch (error) {
+      setErrorMessage(getCodeErrorMessage(error));
+      setValue("code", "");
     }
   });
 
@@ -142,16 +150,12 @@ export function PasswordChangeScreen({
         contentContainerStyle={styles.container}
         keyboardShouldPersistTaps="handled"
       >
-        <View style={styles.header}>
-          <MeridianBackButton onPress={onBack} testID="password-back-button" />
-          <View style={styles.headerCopy}>
-            <Text style={styles.title}>Change Password</Text>
-            <Text style={styles.subtitle}>
-              Send a verification code to your email, then set a new password.
-            </Text>
-          </View>
-          <View style={styles.headerSpacer} />
-        </View>
+        <MeridianScreenHeader
+          title="Change Password"
+          subtitle="Changing your password signs you out. Send a verification code to your email, then set a new password."
+          onBack={onBack}
+          backTestID="password-back-button"
+        />
 
         <MeridianCard>
           <View style={styles.cardStack}>
@@ -221,6 +225,8 @@ export function PasswordChangeScreen({
               placeholder="000000"
               editable={codeSent && !isBusy}
               keyboardType="number-pad"
+              returnKeyType="next"
+              onSubmitEditing={() => newPasswordRef.current?.focus()}
               testID="password-code-input"
             />
             <PasswordField
@@ -233,6 +239,10 @@ export function PasswordChangeScreen({
               autoCapitalize="none"
               autoCorrect={false}
               inputStyle={styles.passwordInput}
+              inputRef={newPasswordRef}
+              returnKeyType="next"
+              onSubmitEditing={() => confirmPasswordRef.current?.focus()}
+              hint={PASSWORD_RULES_HINT}
               testID="password-newpassword-input"
               toggleButtonTestID="password-toggle-newpassword-visibility"
               onToggleVisibility={() =>
@@ -250,6 +260,9 @@ export function PasswordChangeScreen({
               autoCapitalize="none"
               autoCorrect={false}
               inputStyle={styles.passwordInput}
+              inputRef={confirmPasswordRef}
+              returnKeyType="done"
+              onSubmitEditing={() => void submit()}
               testID="password-confirmpassword-input"
               toggleButtonTestID="password-toggle-confirmpassword-visibility"
               onToggleVisibility={() =>
@@ -257,16 +270,17 @@ export function PasswordChangeScreen({
               }
               visibilityLabel={confirmPasswordVisible ? "Hide password" : "Show password"}
             />
-
-            <MeridianButton
-              label={resetPassword.isPending ? "Changing..." : "Save Password"}
-              onPress={submit}
-              disabled={!codeSent || isBusy}
-              testID="password-save-button"
-            />
           </View>
         </MeridianCard>
       </ScrollView>
+      <View style={styles.footer}>
+        <MeridianButton
+          label={resetPassword.isPending ? "Changing..." : "Save Password"}
+          onPress={submit}
+          disabled={!codeSent || isBusy}
+          testID="password-save-button"
+        />
+      </View>
     </KeyboardAvoidingView>
   );
 }
@@ -286,6 +300,10 @@ type PasswordFieldProps = {
   toggleButtonTestID?: string;
   onToggleVisibility?: () => void;
   visibilityLabel?: string;
+  inputRef?: React.RefObject<MeridianInputRef | null> | undefined;
+  returnKeyType?: "next" | "done" | undefined;
+  onSubmitEditing?: (() => void) | undefined;
+  hint?: string | undefined;
 };
 
 function PasswordField({
@@ -303,6 +321,10 @@ function PasswordField({
   toggleButtonTestID,
   onToggleVisibility,
   visibilityLabel,
+  inputRef,
+  returnKeyType,
+  onSubmitEditing,
+  hint,
 }: PasswordFieldProps): React.JSX.Element {
   return (
     <View style={styles.formGroup}>
@@ -330,6 +352,10 @@ function PasswordField({
                 autoCapitalize={autoCapitalize}
                 autoCorrect={autoCorrect}
                 secureTextEntry={secureTextEntry}
+                ref={inputRef}
+                returnKeyType={returnKeyType}
+                submitBehavior="submit"
+                onSubmitEditing={onSubmitEditing}
                 onBlur={onBlur}
                 onChangeText={(text) =>
                   name === "code"
@@ -359,6 +385,8 @@ function PasswordField({
             </View>
             {fieldState.error ? (
               <Text style={styles.validationError}>{fieldState.error.message}</Text>
+            ) : hint ? (
+              <Text style={styles.fieldHint}>{hint}</Text>
             ) : null}
           </View>
         )}
@@ -375,27 +403,11 @@ const styles = StyleSheet.create({
     padding: meridian.spacing.lg,
     gap: meridian.spacing.md,
   },
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: meridian.spacing.sm,
-  },
-  headerCopy: {
-    flex: 1,
-    gap: meridian.spacing.xs,
-  },
-  headerSpacer: {
-    width: 44,
-    height: 44,
-  },
-  title: {
-    ...typography.display,
-    color: meridian.color.text,
-  },
-  subtitle: {
-    ...typography.body,
-    color: meridian.color.textSubtle,
+  // Outside the ScrollView so the main button stays above the keyboard.
+  footer: {
+    paddingHorizontal: meridian.spacing.lg,
+    paddingTop: meridian.spacing.sm,
+    paddingBottom: meridian.spacing.md,
   },
   cardStack: {
     gap: meridian.spacing.md,
@@ -465,6 +477,10 @@ const styles = StyleSheet.create({
     ...typography.body,
     color: meridian.color.primary,
   },
+  fieldHint: {
+    ...typography.label,
+    color: meridian.color.textSubtle,
+  },
   resendMeta: {
     ...typography.label,
     color: meridian.color.textSubtle,
@@ -474,7 +490,7 @@ const styles = StyleSheet.create({
     position: "relative",
   },
   spinnerOverlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -505,6 +521,11 @@ function applyOtpSendResult(
     callbacks.onError(
       `Wait ${result.retryAfterSeconds ?? 60}s before requesting another code.`,
     );
+    return;
+  }
+
+  if (result.error === "otp_daily_limit_reached") {
+    callbacks.onError("Too many codes have been sent to this email today. Try again tomorrow.");
     return;
   }
 

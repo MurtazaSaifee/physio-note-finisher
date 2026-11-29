@@ -78,6 +78,51 @@ function buildFallbackPatientSummary(sections: SoapSections): string {
   return truncateForSummary(summary, MAX_SUMMARY_CHARS);
 }
 
+/**
+ * Checklist items still holding a "___" blank are suggestions the clinician
+ * has not confirmed; they never reach the patient.
+ */
+export function withoutUnfilledBlanks(text: string | null | undefined): string {
+  const lines = (text ?? "").split("\n").filter((line) => !/_{3,}/.test(line));
+  // A checklist heading ("Range of motion") left with no items under it
+  // would tell the patient we checked something we did not.
+  const isHeading = (line: string) => /^[A-Z][A-Za-z ,/()-]{1,40}$/.test(line.trim());
+  return lines
+    .filter((line, index) => !isHeading(line) || (lines[index + 1] !== undefined && !isHeading(lines[index + 1]!) && lines[index + 1]!.trim() !== ""))
+    .join("\n")
+    .trim();
+}
+
+/**
+ * Differentials and the list of red flags to screen are the clinician's
+ * reasoning. Given them, the summary model copies them into the patient's
+ * warning signs, so it never sees them. A dictated red flag still reaches the
+ * patient through the working diagnosis and the Plan's urgent referral.
+ */
+export function withoutClinicianLists(text: string): string {
+  const kept: string[] = [];
+  let skipping = false;
+  for (const line of text.split("\n")) {
+    if (/^\s*(differentials?|red flags to screen)\s*:/i.test(line)) {
+      skipping = true;
+      continue;
+    }
+    if (skipping && /^\s*[-*•]/.test(line)) continue;
+    skipping = false;
+    kept.push(line);
+  }
+  return kept.join("\n").trim();
+}
+
+export function confirmedSoap(sections: SoapSections) {
+  return {
+    subjective: withoutUnfilledBlanks(sections.subjective),
+    objective: withoutUnfilledBlanks(sections.objective),
+    assessment: withoutClinicianLists(withoutUnfilledBlanks(sections.assessment)),
+    plan: withoutUnfilledBlanks(sections.plan),
+  };
+}
+
 export interface GeneratePatientSummaryOptions {
   provider?: PatientSummaryProvider | undefined;
 }
@@ -86,18 +131,13 @@ export async function generatePatientSummary(
   sections: SoapSections,
   options?: GeneratePatientSummaryOptions,
 ): Promise<string> {
-  const fallbackSummary = buildFallbackPatientSummary(sections);
+  const fallbackSummary = buildFallbackPatientSummary(confirmedSoap(sections));
 
   // If a PatientSummaryProvider is injected, use it first and fall back when it fails.
   if (options?.provider) {
     try {
       const draft = await options.provider.generatePatientSummary({
-        validatedSoap: {
-          subjective: sections.subjective ?? "",
-          objective: sections.objective ?? "",
-          assessment: sections.assessment ?? "",
-          plan: sections.plan ?? "",
-        },
+        validatedSoap: confirmedSoap(sections),
       });
 
       const parsed = summaryTextSchema.safeParse(draft.message);
@@ -181,12 +221,7 @@ export async function runSummaryGeneration(
     if (provider) {
       try {
         const draft = await provider.generatePatientSummary({
-          validatedSoap: {
-            subjective: soapSections.subjective ?? "",
-            objective: soapSections.objective ?? "",
-            assessment: soapSections.assessment ?? "",
-            plan: soapSections.plan ?? "",
-          },
+          validatedSoap: confirmedSoap(soapSections),
         });
 
         const parsed = summaryTextSchema.safeParse(draft.message);

@@ -35,6 +35,8 @@ const transcriptHarness = vi.hoisted(() => ({
 }));
 
 vi.mock("react-native", () => ({
+  // A phone: the auth and shell tests here cover the single-pane layout.
+  useWindowDimensions: () => ({ width: 411, height: 914 }),
   View: "View",
   Text: "Text",
   TextInput: "TextInput",
@@ -247,11 +249,6 @@ vi.mock("../../app/(app)/settings/password", () => ({
   PasswordChangeScreen: () => <View />,
 }));
 
-vi.mock("../../features/dashboard/screens/DashboardScreen", () => ({
-  DashboardScreen: ({ isActive }: { isActive: boolean }) =>
-    isActive ? <Text>Dashboard active</Text> : <View />,
-}));
-
 vi.mock("../../features/patients/screens/PatientListScreen", () => ({
   PatientListScreen: ({
     isActive,
@@ -319,51 +316,6 @@ vi.mock("../../features/patients/screens/CreatePatientScreen", () => ({
       </Pressable>
     </View>
   ),
-}));
-
-vi.mock("../../features/patients/screens/PriorSessionScreen", () => ({
-  PriorSessionScreen: ({
-    patientId,
-    sessionId,
-    onBack,
-    onScaffoldReady,
-  }: {
-    patientId: string;
-    sessionId: string;
-    onBack: () => void;
-    onScaffoldReady: (scaffold: {
-      patientId: string;
-      sourceSessionId: string;
-      selectedSections: Array<"priorPlan" | "carryForwardContext">;
-      priorPlan: string | null;
-      carryForwardContext: string | null;
-      sourceSessionDate: string;
-    }) => void;
-  }) => (
-    <View testID="test-prior-session" patientId={patientId} sessionId={sessionId}>
-      <Text>Prior session screen</Text>
-      <Pressable testID="test-prior-session-back" onPress={onBack}>
-        <Text>Back</Text>
-      </Pressable>
-      <Pressable
-        testID="test-prior-session-copy-forward"
-        onPress={() => onScaffoldReady({
-          patientId: "patient-test",
-          sourceSessionId: "session-finalized",
-          selectedSections: ["priorPlan", "carryForwardContext"],
-          priorPlan: "Continue progressive loading.",
-          carryForwardContext: "Review tolerance after the last visit.",
-          sourceSessionDate: "2026-04-17T12:34:56.000Z",
-        })}
-      >
-        <Text>Copy forward</Text>
-      </Pressable>
-    </View>
-  ),
-}));
-
-vi.mock("../../features/intake/screens/SelectPatientScreen", () => ({
-  SelectPatientScreen: () => <View />,
 }));
 
 vi.mock("../../features/intake/screens/StartSessionScreen", () => ({
@@ -506,10 +458,19 @@ vi.mock("../../features/exports/screens/ReadOnlyNotePreviewScreen", () => ({
   }: {
     patientId: string;
     sessionId: string;
-    onCreateNewDraftFromSession: () => void;
+    onCreateNewDraftFromSession: (seed: { sessionId: string; sessionDate: string; plan: string }) => void;
   }) => (
     <View testID="test-read-only-preview" patientId={patientId} sessionId={sessionId}>
-      <Pressable testID="test-create-draft-from-finalized" onPress={onCreateNewDraftFromSession}>
+      <Pressable
+        testID="test-create-draft-from-finalized"
+        onPress={() =>
+          onCreateNewDraftFromSession({
+            sessionId: "session-finalized",
+            sessionDate: "2026-11-14T10:00:00.000Z",
+            plan: "Hip hinge drills",
+          })
+        }
+      >
         <Text>Create new draft from this session</Text>
       </Pressable>
     </View>
@@ -616,7 +577,8 @@ describe("App auth flow", () => {
       const statusBar = renderer.root.findAll((node) => node.type === "StatusBar")[0];
 
       expect(statusBar?.props.style).toBe("dark");
-      expect(statusBar?.props.backgroundColor).toBe("#F6F4EF");
+      // Edge to edge since SDK 58: no bar colour, the app background shows through.
+      expect(statusBar?.props.backgroundColor).toBeUndefined();
       await act(async () => {
         renderer.unmount();
       });
@@ -637,7 +599,11 @@ describe("App auth flow", () => {
     const authScrollView = renderer.root.findAll((node) => node.type === "ScrollView")[0];
 
     expect(authScrollView?.props.keyboardShouldPersistTaps).toBe("handled");
-    expect(authScrollView?.props.contentContainerStyle).toMatchObject({ flexGrow: 1 });
+    const contentStyle = Object.assign(
+      {},
+      ...[authScrollView?.props.contentContainerStyle].flat().filter(Boolean),
+    );
+    expect(contentStyle).toMatchObject({ flexGrow: 1 });
   });
 
   it("shows sign-in without a login-triggered verification branch", async () => {
@@ -798,7 +764,7 @@ describe("App auth flow", () => {
     expect(shellHarness.currentDestination).toBe("patients");
   });
 
-  it("routes a finalized record into selective carry-forward for a new draft", async () => {
+  it("starts a new note straight from a finalized record with its Plan carried forward", async () => {
     authState.status = "authenticated";
     const { default: App } = await import("../../App");
     const renderer = await render(<App />);
@@ -819,34 +785,6 @@ describe("App auth flow", () => {
       await Promise.resolve();
     });
 
-    const priorSession = renderer.root.findByProps({ testID: "test-prior-session" });
-    expect(priorSession.props.patientId).toBe("patient-test");
-    expect(priorSession.props.sessionId).toBe("session-finalized");
-
-    await act(async () => {
-      renderer.root.findByProps({ testID: "test-prior-session-back" }).props.onPress();
-      await Promise.resolve();
-    });
-    expect(renderer.root.findByProps({ testID: "test-read-only-preview" })).toBeTruthy();
-
-    await act(async () => {
-      renderer.root.findByProps({ testID: "test-create-draft-from-finalized" }).props.onPress();
-      await Promise.resolve();
-    });
-    await act(async () => {
-      authState.backHandler?.();
-      await Promise.resolve();
-    });
-    expect(renderer.root.findByProps({ testID: "test-read-only-preview" })).toBeTruthy();
-
-    await act(async () => {
-      renderer.root.findByProps({ testID: "test-create-draft-from-finalized" }).props.onPress();
-      await Promise.resolve();
-    });
-    await act(async () => {
-      renderer.root.findByProps({ testID: "test-prior-session-copy-forward" }).props.onPress();
-      await Promise.resolve();
-    });
     const note = renderer.root.findByProps({ testID: "test-manual-soap" });
     expect(note.props.initialSessionId).toBe("");
     expect(note.props.copyForwardSourceSessionId).toBe("session-finalized");
@@ -1018,7 +956,7 @@ describe("App auth flow", () => {
       await Promise.resolve();
     });
     expect(transcriptHarness.childBackCalls).toBe(1);
-    expect(collectText(renderer.toJSON())).toContain("Voice capture screen");
+    expect(collectText(renderer.toJSON())).toContain("Open finalized record");
 
     await act(async () => {
       voiceHarness.onUploadComplete?.({ transcriptionJobId: "job-test" });

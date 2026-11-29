@@ -74,6 +74,24 @@ describe("refresh-token rotation security", () => {
     await app.close();
   });
 
+  it("issues access tokens with the ACCESS_TOKEN_TTL_SECONDS lifetime the end-to-end tests shorten", async () => {
+    process.env.ACCESS_TOKEN_TTL_SECONDS = "5";
+    const { app, login, refresh } = await createFixture();
+    const first = (await login()) as { accessToken: string; refreshToken: string; expiresInSeconds: number };
+    expect(first.expiresInSeconds).toBe(5);
+
+    const rotated = await refresh(first.refreshToken);
+    expect(rotated.statusCode).toBe(200);
+    const { accessToken } = rotated.json() as { accessToken: string };
+    const payload = JSON.parse(Buffer.from(accessToken.split(".")[1]!, "base64url").toString()) as {
+      iat: number;
+      exp: number;
+    };
+    expect(payload.exp - payload.iat).toBe(5);
+
+    await app.close();
+  });
+
   it("does not let a stale logged-out token invalidate a later login", async () => {
     const { app, login, refresh } = await createFixture();
     const first = await login();

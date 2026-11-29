@@ -53,9 +53,26 @@ export default tseslint.config(
     rules: { "@typescript-eslint/no-require-imports": "off" },
   },
   {
-    // Maestro runScript files run inside Maestro's Rhino-based JS engine.
+    // Maestro runScript files run inside Maestro's Rhino-based JS engine,
+    // which provides http and json, and each -e / env value as a global.
     files: ["mobile/.maestro/**/*.js"],
-    languageOptions: { globals: { Java: "readonly", output: "writable", maestro: "readonly" } },
+    languageOptions: {
+      globals: {
+        Java: "readonly",
+        output: "writable",
+        maestro: "readonly",
+        http: "readonly",
+        json: "readonly",
+        API_URL: "readonly",
+        LOGIN_EMAIL: "readonly",
+        LOGIN_PASSWORD: "readonly",
+        PATIENT_ID: "readonly",
+        TEXT: "readonly",
+        EXPECT: "readonly",
+        TIMEOUT_MS: "readonly",
+        WAIT_MS: "readonly",
+      },
+    },
   },
   {
     files: ["**/tests/**", "**/*.test.{ts,tsx}"],

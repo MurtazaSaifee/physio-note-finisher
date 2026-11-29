@@ -107,6 +107,26 @@ describe("presigned upload flow", () => {
       expect(url).toContain("X-Amz-Signature");
     });
 
+    it("createPresignedUploadUrl signs the file size, so S3 refuses any other size", async () => {
+      process.env.S3_REGION = "ap-south-1";
+      process.env.S3_BUCKET = "physio-uploads";
+      process.env.S3_ACCESS_KEY_ID = "test-key";
+      process.env.S3_SECRET_ACCESS_KEY = "test-secret";
+
+      const url = new URL(
+        await createPresignedUploadUrl(
+          "clinics/clinic-1/voice-uploads/upload-1/audio.m4a",
+          "audio/mp4",
+          undefined,
+          2_000_000,
+        ),
+      );
+
+      expect(url.searchParams.get("X-Amz-SignedHeaders")?.split(";")).toEqual(
+        expect.arrayContaining(["content-length", "content-type", "host"]),
+      );
+    });
+
     it("createPresignedUploadUrl uses env-configured TTL (default 300s)", async () => {
       process.env.S3_REGION = "ap-south-1";
       process.env.S3_BUCKET = "physio-uploads";

@@ -38,7 +38,7 @@ const NON_LOCAL_JWT_SECRET_MIN_LENGTH = 32;
 const voiceEnvSchema = z.object({
   VOICE_PROVIDER_DEFAULT: z.string().min(1).default("sarvam"),
   VOICE_LLM_DEFAULT_MODEL: z.string().min(1).default("sarvam-105b"),
-  VOICE_STT_DEFAULT_MODEL: z.string().min(1).default("saaras:v3"),
+  VOICE_STT_DEFAULT_MODEL: z.string().min(1).default("saaras:v4"),
   VOICE_PROVIDER_MATRIX_JSON: z.string().optional(),
   SARVAM_API_KEY: z.string().optional(),
 });
@@ -209,6 +209,45 @@ export function parseSecurityEnv(
   };
 }
 
+export type SignupPolicy =
+  | { mode: "open" }
+  | { mode: "allowlist"; emails: Set<string> };
+
+const signupEmailSchema = z.string().email();
+
+/**
+ * Who may create an account. Local mode is open unless an allowlist is set.
+ * Staging and production always use the allowlist and fail closed: with no
+ * AUTH_SIGNUP_ALLOWED_EMAILS, nobody can sign up (existing users still sign in).
+ */
+export function parseSignupPolicy(
+  source: NodeJS.ProcessEnv = process.env,
+): SignupPolicy {
+  const raw = source.AUTH_SIGNUP_ALLOWED_EMAILS?.trim() ?? "";
+  const entries = raw
+    .split(",")
+    .map((entry) => entry.trim().toLowerCase())
+    .filter((entry) => entry.length > 0);
+
+  entries.forEach((entry, index) => {
+    if (!signupEmailSchema.safeParse(entry).success) {
+      throw new Error(
+        `Invalid sign-up configuration: AUTH_SIGNUP_ALLOWED_EMAILS: entry ${index + 1} is not a valid email`,
+      );
+    }
+  });
+
+  if (entries.length === 0 && parseAppEnv(source) === "local") {
+    return { mode: "open" };
+  }
+
+  return { mode: "allowlist", emails: new Set(entries) };
+}
+
+export function isSignupAllowed(policy: SignupPolicy, email: string): boolean {
+  return policy.mode === "open" || policy.emails.has(email.trim().toLowerCase());
+}
+
 /**
  * Treat blank values and copied-in placeholders (e.g. `replace-with-...`) as
  * "not configured", so an untouched .env.example never looks like a real key.
@@ -240,7 +279,7 @@ export function parseVoiceEnv(
   return {
     providerDefault: parsed.data.VOICE_PROVIDER_DEFAULT,
     llmDefaultModel: parsed.data.VOICE_LLM_DEFAULT_MODEL ?? "sarvam-105b",
-    sttDefaultModel: parsed.data.VOICE_STT_DEFAULT_MODEL ?? "saaras:v3",
+    sttDefaultModel: parsed.data.VOICE_STT_DEFAULT_MODEL ?? "saaras:v4",
     providerMatrixJson: parsed.data.VOICE_PROVIDER_MATRIX_JSON ?? undefined,
     sarvamApiKey: normalizeApiKey(parsed.data.SARVAM_API_KEY),
   };

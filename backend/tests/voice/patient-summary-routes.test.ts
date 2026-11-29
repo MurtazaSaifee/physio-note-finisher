@@ -2,6 +2,7 @@ import Fastify from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { issueTokenPair } from "../../src/domain/auth/tokenService.js";
+import { SarvamLlmError } from "../../src/domain/voice/providers/providerErrors.js";
 
 const mocks = vi.hoisted(() => ({
   getManualNote: vi.fn(),
@@ -119,6 +120,39 @@ describe("patientSummaryRoutes", () => {
       expect(serializedLogs).toContain('"errorClass":"PatientSummaryFailure"');
       expect(serializedLogs).not.toContain(providerText);
       expect(serializedLogs).not.toContain("provider-secret-987");
+    } finally {
+      errorLog.mockRestore();
+      await app.close();
+    }
+  });
+
+  it("tells the clinician the AI service is unavailable when the provider rejects the key", async () => {
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    mocks.getManualNote.mockResolvedValue({
+      id: "note-1",
+      sections: { subjective: "Knee pain.", objective: "", assessment: "", plan: "" },
+    });
+    mocks.generatePatientSummary.mockRejectedValue(
+      new SarvamLlmError("Forbidden", "http_403", "req-1", false),
+    );
+
+    const app = Fastify();
+    registerPatientSummaryRoutes(app);
+    await app.ready();
+
+    try {
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/v1/voice/summary/generate",
+        headers: { authorization: `Bearer ${createAccessToken("clinic-1")}` },
+        payload: { patientId: "patient-1", sessionId: "session-1" },
+      });
+
+      expect(response.statusCode).toBe(502);
+      expect(response.json()).toEqual({
+        error: "AI service is unavailable. Please try again later.",
+        code: "ai_provider_unavailable",
+      });
     } finally {
       errorLog.mockRestore();
       await app.close();

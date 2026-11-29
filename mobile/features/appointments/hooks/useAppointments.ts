@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { randomUUID } from "expo-crypto";
 
 import type {
   CreateAppointmentRequest,
@@ -115,7 +116,8 @@ export function useUpdateAppointment() {
             /offline/i.test(error.message));
         if (isNetworkError) {
           saveQueuedChange({
-            id: crypto.randomUUID(),
+            // React Native has no global `crypto`; expo-crypto does.
+            id: randomUUID(),
             type: "appointmentEdit",
             appointmentId,
             updates: input,

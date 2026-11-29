@@ -1,6 +1,5 @@
 import {
   defaultStore,
-  InMemoryVoiceJobStore,
   type VoiceJobStore,
   type VoiceJobRecord,
 } from "../voice/voiceJobService.js";
@@ -68,27 +67,7 @@ export function getExpiredAudioRecords({
 
   const cutoff = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
 
-  const filterExpired = (jobs: VoiceJobRecord[]): VoiceJobRecord[] => {
-    const expired: VoiceJobRecord[] = [];
-    for (const job of jobs) {
-      if (job.clinicId !== clinicId) continue;
-      if (job.audioDeletedAt) continue;
-
-      const createdAt = new Date(job.createdAt);
-      if (createdAt < cutoff) {
-        expired.push(job);
-      }
-    }
-
-    expired.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
-    return expired.slice(0, batchSize);
-  };
-
-  if (store instanceof InMemoryVoiceJobStore) {
-    return filterExpired(Array.from(store.jobsMap.values()));
-  }
-
-  return store.findAll().then(filterExpired);
+  return store.findRetentionCandidates({ clinicId, createdBefore: cutoff, limit: batchSize });
 }
 
 export type DeleteResult =

@@ -6,6 +6,7 @@ import type {
   DashboardResponse,
   DashboardSessionCard,
 } from "../../../../shared/contracts/dashboard.js";
+import { NOTE_STATUS_VALUES, dbEnum, dbStringArray } from "../../data/dbValues.js";
 
 type DashboardSessionRow = Prisma.SessionGetPayload<{
   select: {
@@ -140,11 +141,11 @@ function toSessionCard(session: DashboardSessionRow): DashboardSessionCard {
     patientName: session.patient.fullName,
     sessionDate: session.startedAt.toISOString(),
     visitType: session.visitType,
-    noteStatus: session.noteStatus,
+    noteStatus: dbEnum(session.noteStatus, NOTE_STATUS_VALUES, "Session.noteStatus"),
     templateKey: session.progressNote?.templateKey ?? null,
     finalNote: session.finalNote,
     patientSummary: session.patientSummary,
-    conditionTags: session.patient.conditionTags,
+    conditionTags: dbStringArray(session.patient.conditionTags, "Patient.conditionTags"),
   };
 }
 
@@ -202,13 +203,14 @@ function buildSearchWhere(search?: string): Prisma.SessionWhereInput | undefined
           mode: "insensitive",
         },
       },
-      {
+      // JSON list column: match any candidate tag (was an array hasSome).
+      ...conditionTagCandidates.map((tag) => ({
         patient: {
           conditionTags: {
-            hasSome: conditionTagCandidates,
+            array_contains: [tag],
           },
         },
-      },
+      })),
     ],
   };
 }

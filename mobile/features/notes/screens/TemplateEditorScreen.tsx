@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import type { TemplateCategory } from "../../../../shared/contracts/notes";
+import { useBackGuard } from "../../ui/backGuard";
 import { MeridianButton, MeridianInput } from "../../ui/meridian/primitives";
 import { MeridianScreenHeader } from "../../ui/meridian/ScreenHeader";
 import { meridian } from "../../ui/meridian/tokens";
@@ -60,6 +61,12 @@ export function TemplateEditorScreen({
     assessment !== initialSections.assessment ||
     plan !== initialSections.plan ||
     [...categories].sort().join("|") !== [...initialCategories].sort().join("|"));
+
+  const backGuard = useCallback(() => {
+    setShowDiscard(true);
+    return true;
+  }, []);
+  useBackGuard(dirty ? backGuard : null);
 
   const hasSectionContent = useMemo(
     () => [subjective, objective, assessment, plan].some((value) => value.trim().length > 0),

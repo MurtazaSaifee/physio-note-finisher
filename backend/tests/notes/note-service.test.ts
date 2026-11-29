@@ -271,6 +271,34 @@ describe("noteService", () => {
     expect(result.sections.subjective).toBe("Pain with stairs");
   });
 
+  it("records which section was edited, and records nothing when a save changes no section", async () => {
+    vi.spyOn(prisma.session, "findFirst").mockResolvedValue({
+      ...createSessionRow("draft"),
+      progressNote: createProgressNoteRow(existingSections),
+    } as never);
+    const noteUpdateSpy = vi.spyOn(prisma.progressNote, "update");
+    vi.spyOn(prisma.session, "update").mockResolvedValue(createSessionRow("draft") as never);
+    const auditCreateSpy = vi.spyOn(prisma.auditEvent, "create").mockResolvedValue({} as never);
+    const save = (sections: typeof existingSections) =>
+      saveManualNote({
+        clinicId: "clinic-1",
+        patientId: "patient-1",
+        sessionId: "session-1",
+        userId: "user-1",
+        input: { sections, templateKey: "knee" },
+      });
+
+    noteUpdateSpy.mockResolvedValueOnce(createProgressNoteRow(updatedSections) as never);
+    await save(updatedSections);
+    expect(auditCreateSpy).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(auditCreateSpy.mock.calls[0]?.[0])).toContain("objective");
+
+    auditCreateSpy.mockClear();
+    noteUpdateSpy.mockResolvedValueOnce(createProgressNoteRow(existingSections) as never);
+    await save(existingSections);
+    expect(auditCreateSpy).not.toHaveBeenCalled();
+  });
+
   it("rejects save attempts on finalized sessions", async () => {
     vi.spyOn(prisma.session, "findFirst").mockResolvedValue({
       ...createSessionRow("finalized"),

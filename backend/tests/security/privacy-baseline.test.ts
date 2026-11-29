@@ -188,7 +188,7 @@ describe("privacy baseline", () => {
         uploadId: "upload-1",
       });
 
-      const expired = getExpiredAudioRecords({
+      const expired = await getExpiredAudioRecords({
         clinicId: "clinic-a",
         retentionPeriod: "30d",
         batchSize: 100,

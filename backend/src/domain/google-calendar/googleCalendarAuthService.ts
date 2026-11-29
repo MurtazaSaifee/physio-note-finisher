@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { google } from "googleapis";
+import { google } from "./googleSdk.js";
 
 import { prisma } from "../../data/prismaClient.js";
 import { encryptToken } from "./tokenCipher.js";

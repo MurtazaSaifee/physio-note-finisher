@@ -11,6 +11,16 @@ const steps = [
   { label: "Prisma doctor", command: npmCmd, args: ["run", "doctor:prisma"] },
   { label: "Lint", command: npmCmd, args: ["run", "lint"] },
   { label: "Typecheck", command: npmCmd, args: ["run", "typecheck"] },
+  {
+    label: "DSQL migrations check",
+    command: npmCmd,
+    args: ["--workspace", "backend", "run", "dsql:migrate", "--", "check"],
+  },
+  {
+    label: "Lambda bundles build",
+    command: npmCmd,
+    args: ["--workspace", "backend", "run", "build:lambda"],
+  },
   { label: "Tests", command: npmCmd, args: ["run", "test"] },
   {
     label: "CI backend test",

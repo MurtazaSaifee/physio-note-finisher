@@ -9,7 +9,12 @@ import {
   saveRefreshToken,
 } from "../storage/refreshTokenStore";
 import type { AuthApi } from "./authApi";
-import { clearOfflinePhiData } from "../../offline/storage/queueStore";
+import {
+  clearOfflinePhiData,
+  getOfflineOwner,
+  setOfflineOwner,
+} from "../../offline/storage/queueStore";
+import { markSessionExpired } from "../sessionNotice";
 
 type SessionStatus = "loading" | "authenticated" | "unauthenticated";
 
@@ -40,12 +45,29 @@ function isUnauthorizedError(error: unknown): error is UnauthorizedLikeError {
   );
 }
 
+// A 4xx answer (other than timeout or rate limit) means the server refused the
+// refresh token. Anything else, such as no network or a 5xx, may pass.
+function isRejectedByServer(error: unknown): boolean {
+  const status =
+    typeof error === "object" && error !== null && "status" in error
+      ? (error as { status?: unknown }).status
+      : undefined;
+  return (
+    typeof status === "number" &&
+    status >= 400 &&
+    status < 500 &&
+    status !== 408 &&
+    status !== 429
+  );
+}
+
 export class SessionManager {
   private readonly authApi: SessionAuthApi;
   private readonly onStateChange?: (status: SessionStatus) => void;
   private accessToken: string | null = null;
   private state: SessionStatus = "unauthenticated";
   private readonly maxRefreshRetries = 1;
+  private refreshInFlight: Promise<boolean> | null = null;
 
   constructor(dependencies: SessionManagerDependencies) {
     this.authApi = dependencies.authApi;
@@ -65,6 +87,13 @@ export class SessionManager {
   async signIn(email: string, password: string): Promise<void> {
     const payload: LoginRequest = { email, password };
     const response = await this.authApi.login(payload);
+    // Unsent notes survive an expired sign-in, but only for the same clinician.
+    const owner = email.trim().toLowerCase();
+    const previousOwner = getOfflineOwner();
+    if (previousOwner && previousOwner !== owner) {
+      clearOfflinePhiData();
+    }
+    setOfflineOwner(owner);
     await this.applySessionTokens({
       accessToken: response.accessToken,
       refreshToken: response.refreshToken,
@@ -72,6 +101,8 @@ export class SessionManager {
   }
 
   async applyTokens(tokens: AuthSessionTokens): Promise<void> {
+    // A brand-new account never owns notes left on the phone.
+    clearOfflinePhiData();
     await this.applySessionTokens(tokens);
   }
 
@@ -84,17 +115,21 @@ export class SessionManager {
         await this.authApi.logout(payload);
       }
     } finally {
-      await this.forceUnauthenticated();
+      await this.forceUnauthenticated(true);
     }
   }
 
   async restoreSession(): Promise<SessionStatus> {
     this.setState("loading");
 
-    const restored = await this.refreshAccessTokenWithRetry();
-    if (!restored) {
-      await this.forceUnauthenticated();
-      return this.state;
+    try {
+      if (!(await this.refreshAccessToken())) {
+        await this.forceUnauthenticated();
+      }
+    } catch {
+      // No network at start-up. Stay signed in so queued offline edits are
+      // kept; the first request once online refreshes the access token.
+      this.setState("authenticated");
     }
 
     return this.state;
@@ -104,34 +139,50 @@ export class SessionManager {
     request: (accessToken: string) => Promise<TResult>,
   ): Promise<TResult> {
     if (!this.accessToken) {
-      throw new Error("Unauthenticated");
+      if (this.state !== "authenticated") {
+        throw new Error("Unauthenticated");
+      }
+      await this.refreshOrThrowUnauthenticated();
     }
 
     try {
-      return await request(this.accessToken);
+      return await request(this.accessToken!);
     } catch (error) {
       if (!isUnauthorizedError(error)) {
         throw error;
       }
 
-      const refreshed = await this.refreshAccessTokenWithRetry();
-      if (!refreshed || !this.accessToken) {
-        throw new Error("Unauthenticated");
-      }
-
-      return request(this.accessToken);
+      await this.refreshOrThrowUnauthenticated();
+      return request(this.accessToken!);
     }
   }
 
+  private async refreshOrThrowUnauthenticated(): Promise<void> {
+    const refreshed = await this.refreshAccessToken();
+    if (!refreshed || !this.accessToken) {
+      throw new Error("Unauthenticated");
+    }
+  }
+
+  // Refresh tokens work once: the server treats a reused one as stolen and
+  // ends every session. Requests that hit 401 together share one refresh.
+  private refreshAccessToken(): Promise<boolean> {
+    this.refreshInFlight ??= this.refreshAccessTokenWithRetry().finally(() => {
+      this.refreshInFlight = null;
+    });
+    return this.refreshInFlight;
+  }
+
+  // Resolves false (and signs out) when the server rejects the refresh token.
+  // Throws the network error when the server could not be reached, keeping
+  // the session and the offline queue.
   private async refreshAccessTokenWithRetry(): Promise<boolean> {
     const refreshToken = await getRefreshToken();
     if (!refreshToken) {
       return false;
     }
 
-    let attempts = 0;
-
-    while (attempts <= this.maxRefreshRetries) {
+    for (let attempt = 0; ; attempt += 1) {
       try {
         const payload: RefreshRequest = { refreshToken };
         const response = await this.authApi.refresh(payload);
@@ -142,17 +193,17 @@ export class SessionManager {
         });
 
         return true;
-      } catch {
-        attempts += 1;
-        if (attempts <= this.maxRefreshRetries) {
-          // silent retry of refresh before forcing re-login
-          continue;
+      } catch (error) {
+        if (isRejectedByServer(error)) {
+          markSessionExpired();
+          await this.forceUnauthenticated();
+          return false;
+        }
+        if (attempt >= this.maxRefreshRetries) {
+          throw error;
         }
       }
     }
-
-    await this.forceUnauthenticated();
-    return false;
   }
 
   private async applySessionTokens(tokens: SessionTokens): Promise<void> {
@@ -161,7 +212,9 @@ export class SessionManager {
     this.setState("authenticated");
   }
 
-  private async forceUnauthenticated(): Promise<void> {
+  // Only a deliberate Log Out deletes unsent notes. When the sign-in just
+  // expires they stay on the phone for the same clinician.
+  private async forceUnauthenticated(wipeLocalNotes = false): Promise<void> {
     this.accessToken = null;
     this.setState("unauthenticated");
 
@@ -174,7 +227,7 @@ export class SessionManager {
     }
 
     try {
-      clearOfflinePhiData();
+      if (wipeLocalNotes) clearOfflinePhiData();
     } catch {
       // Keep logout fail-closed in memory even if best-effort local cleanup
       // encounters a device storage error.

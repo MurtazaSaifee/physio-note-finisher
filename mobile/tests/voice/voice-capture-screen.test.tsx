@@ -17,6 +17,8 @@ vi.mock("react-native", () => ({
   Text: "Text",
   Pressable: "Pressable",
   Alert: { alert: vi.fn() },
+  Modal: ({ visible, children }: { visible?: boolean; children?: unknown }) =>
+    visible ? children : null,
   BackHandler: {
     addEventListener: (_event: string, handler: () => boolean) => {
       reactNativeMocks.hardwareBackHandlers.push(handler);
@@ -148,7 +150,7 @@ import * as FileSystem from "expo-file-system/legacy";
 import { requestRecordingPermissionsAsync } from "expo-audio";
 import { Alert, BackHandler } from "react-native";
 import type { VoiceUploadCompleteResponse } from "../../../shared/contracts/voice";
-import { VoiceCaptureScreen } from "../../features/voice/screens/VoiceCaptureScreen";
+import { VoiceCaptureScreen, buildWaveformBars } from "../../features/voice/screens/VoiceCaptureScreen";
 
 async function render(element: React.ReactElement) {
   let renderer: TestRenderer.ReactTestRenderer | undefined;
@@ -330,28 +332,19 @@ describe("VoiceCaptureScreen", () => {
     await act(async () => {
       renderer.root.findByProps({ testID: "voice-capture-back-button" }).props.onPress();
     });
-    expect(Alert.alert).toHaveBeenLastCalledWith(
-      "Discard recording?",
-      expect.stringContaining("local recording"),
-      expect.any(Array),
-    );
-    const headerButtons = vi.mocked(Alert.alert).mock.calls.at(-1)?.[2] as Array<{
-      text?: string;
-      onPress?: () => void;
-    }>;
-    headerButtons.find((button) => button.text === "Keep recording")?.onPress?.();
+    expect(renderer.root.findByProps({ testID: "voice-capture-discard-dialog" })).toBeTruthy();
+    expect(hasText(renderer, "Discard recording?")).toBe(true);
+    await act(async () => {
+      renderer.root.findByProps({ testID: "voice-capture-discard-keep-button" }).props.onPress();
+    });
     expect(onBack).not.toHaveBeenCalled();
     expect(hasText(renderer, "Recording")).toBe(true);
 
     await act(async () => {
       expect(reactNativeMocks.hardwareBackHandler?.()).toBe(true);
     });
-    const hardwareButtons = vi.mocked(Alert.alert).mock.calls.at(-1)?.[2] as Array<{
-      text?: string;
-      onPress?: () => void;
-    }>;
     await act(async () => {
-      hardwareButtons.find((button) => button.text === "Discard recording")?.onPress?.();
+      renderer.root.findByProps({ testID: "voice-capture-discard-confirm-button" }).props.onPress();
     });
     expect(onBack).toHaveBeenCalledOnce();
   });
@@ -377,22 +370,18 @@ describe("VoiceCaptureScreen", () => {
     await act(async () => {
       renderer.root.findByProps({ testID: "voice-capture-back-button" }).props.onPress();
     });
-    const headerButtons = vi.mocked(Alert.alert).mock.calls.at(-1)?.[2] as Array<{
-      text?: string;
-      onPress?: () => void;
-    }>;
-    headerButtons.find((button) => button.text === "Keep recording")?.onPress?.();
+    await act(async () => {
+      renderer.root.findByProps({ testID: "voice-capture-discard-keep-button" }).props.onPress();
+    });
     expect(hasText(renderer, "Paused")).toBe(true);
     expect(onBack).not.toHaveBeenCalled();
 
     await act(async () => {
       expect(dispatchHardwareBack()).toBe(true);
     });
-    const hardwareButtons = vi.mocked(Alert.alert).mock.calls.at(-1)?.[2] as Array<{
-      text?: string;
-      onPress?: () => void;
-    }>;
-    hardwareButtons.find((button) => button.text === "Keep recording")?.onPress?.();
+    await act(async () => {
+      renderer.root.findByProps({ testID: "voice-capture-discard-keep-button" }).props.onPress();
+    });
     expect(hasText(renderer, "Paused")).toBe(true);
     expect(onBack).not.toHaveBeenCalled();
   });
@@ -414,29 +403,25 @@ describe("VoiceCaptureScreen", () => {
       findButton(renderer, "Start Recording").props.onPress();
     });
     await act(async () => {
-      findButton(renderer, "Stop & Process Note").props.onPress();
+      findButton(renderer, "Stop recording").props.onPress();
     });
 
     await act(async () => {
       renderer.root.findByProps({ testID: "voice-capture-back-button" }).props.onPress();
     });
-    const headerButtons = vi.mocked(Alert.alert).mock.calls.at(-1)?.[2] as Array<{
-      text?: string;
-      onPress?: () => void;
-    }>;
-    headerButtons.find((button) => button.text === "Keep recording")?.onPress?.();
-    expect(hasText(renderer, "Ready to process")).toBe(true);
+    await act(async () => {
+      renderer.root.findByProps({ testID: "voice-capture-discard-keep-button" }).props.onPress();
+    });
+    expect(hasText(renderer, "Recording stopped")).toBe(true);
     expect(onBack).not.toHaveBeenCalled();
 
     await act(async () => {
       expect(dispatchHardwareBack()).toBe(true);
     });
-    const hardwareButtons = vi.mocked(Alert.alert).mock.calls.at(-1)?.[2] as Array<{
-      text?: string;
-      onPress?: () => void;
-    }>;
-    hardwareButtons.find((button) => button.text === "Keep recording")?.onPress?.();
-    expect(hasText(renderer, "Ready to process")).toBe(true);
+    await act(async () => {
+      renderer.root.findByProps({ testID: "voice-capture-discard-keep-button" }).props.onPress();
+    });
+    expect(hasText(renderer, "Recording stopped")).toBe(true);
     expect(onBack).not.toHaveBeenCalled();
   });
 
@@ -463,11 +448,7 @@ describe("VoiceCaptureScreen", () => {
     await act(async () => {
       expect(dispatchHardwareBack()).toBe(true);
     });
-    expect(Alert.alert).toHaveBeenLastCalledWith(
-      "Discard recording?",
-      expect.any(String),
-      expect.any(Array),
-    );
+    expect(renderer.root.findByProps({ testID: "voice-capture-discard-dialog" })).toBeTruthy();
     expect(appShellBack).toHaveBeenCalledOnce();
     expect(onBack).not.toHaveBeenCalled();
     appShellSubscription.remove();
@@ -506,7 +487,7 @@ describe("VoiceCaptureScreen", () => {
       findButton(renderer, "Start Recording").props.onPress();
     });
     await act(async () => {
-      findButton(renderer, "Stop & Process Note").props.onPress();
+      findButton(renderer, "Stop recording").props.onPress();
     });
     await act(async () => {
       findButton(renderer, "Upload Recap").props.onPress();
@@ -599,7 +580,7 @@ describe("VoiceCaptureScreen", () => {
     });
     expect(mockRecorder.prepareToRecordAsync).toHaveBeenCalledTimes(1);
     expect(mockRecorder.record).toHaveBeenCalledTimes(1);
-    expect(() => findButton(renderer, "Stop & Process Note")).not.toThrow();
+    expect(() => findButton(renderer, "Stop recording")).not.toThrow();
     expect(() => findButton(renderer, "Pause")).not.toThrow();
   });
 
@@ -662,29 +643,27 @@ describe("VoiceCaptureScreen", () => {
       findButton(renderer, "Start Recording").props.onPress();
     });
     await act(async () => {
-      findButton(renderer, "Stop & Process Note").props.onPress();
+      findButton(renderer, "Stop recording").props.onPress();
     });
     vi.mocked(FileSystem.deleteAsync).mockClear();
     await act(async () => {
       findButton(renderer, "Discard & Restart").props.onPress();
     });
 
-    expect(Alert.alert).toHaveBeenCalledWith(
-      "Discard recording?",
-      expect.stringContaining("deletes the recorded recap"),
-      expect.arrayContaining([
-        expect.objectContaining({ text: "Keep recording", style: "cancel" }),
-        expect.objectContaining({ text: "Discard & Restart", style: "destructive" }),
-      ]),
-    );
-    expect(FileSystem.deleteAsync).not.toHaveBeenCalled();
-
-    const actions = vi.mocked(Alert.alert).mock.calls[0]?.[2];
-    actions?.[0]?.onPress?.();
+    expect(hasText(renderer, "Discard recording?")).toBe(true);
+    expect(hasText(renderer, "This deletes the recorded recap from this phone and starts over.")).toBe(true);
     expect(FileSystem.deleteAsync).not.toHaveBeenCalled();
 
     await act(async () => {
-      actions?.[1]?.onPress?.();
+      renderer.root.findByProps({ testID: "voice-capture-discard-keep-button" }).props.onPress();
+    });
+    expect(FileSystem.deleteAsync).not.toHaveBeenCalled();
+    await act(async () => {
+      findButton(renderer, "Discard & Restart").props.onPress();
+    });
+
+    await act(async () => {
+      renderer.root.findByProps({ testID: "voice-capture-discard-confirm-button" }).props.onPress();
       await Promise.resolve();
     });
 
@@ -721,10 +700,10 @@ describe("VoiceCaptureScreen", () => {
       findButton(renderer, "Restart").props.onPress();
     });
 
-    expect(Alert.alert).toHaveBeenCalledTimes(1);
-    const actions = vi.mocked(Alert.alert).mock.calls[0]?.[2];
-    expect(actions?.[0]).toMatchObject({ text: "Keep recording", style: "cancel" });
-    actions?.[0]?.onPress?.();
+    expect(renderer.root.findByProps({ testID: "voice-capture-discard-dialog" })).toBeTruthy();
+    await act(async () => {
+      renderer.root.findByProps({ testID: "voice-capture-discard-keep-button" }).props.onPress();
+    });
 
     expect(mockRecorder.stop).not.toHaveBeenCalled();
     expect(FileSystem.deleteAsync).not.toHaveBeenCalled();
@@ -732,9 +711,8 @@ describe("VoiceCaptureScreen", () => {
     await act(async () => {
       findButton(renderer, "Restart").props.onPress();
     });
-    const destructiveActions = vi.mocked(Alert.alert).mock.calls[1]?.[2];
     await act(async () => {
-      destructiveActions?.[1]?.onPress?.();
+      renderer.root.findByProps({ testID: "voice-capture-discard-confirm-button" }).props.onPress();
       await Promise.resolve();
     });
 
@@ -763,7 +741,7 @@ describe("VoiceCaptureScreen", () => {
       findButton(renderer, "Start Recording").props.onPress();
     });
     await act(async () => {
-      findButton(renderer, "Stop & Process Note").props.onPress();
+      findButton(renderer, "Stop recording").props.onPress();
     });
     await act(async () => {
       findButton(renderer, "Play recording").props.onPress();
@@ -850,7 +828,7 @@ describe("VoiceCaptureScreen", () => {
     });
 
     await act(async () => {
-      findButton(renderer, "Stop & Process Note").props.onPress();
+      findButton(renderer, "Stop recording").props.onPress();
     });
 
     expect(() => findButton(renderer, "Upload Recap")).not.toThrow();
@@ -876,7 +854,7 @@ describe("VoiceCaptureScreen", () => {
     });
 
     await act(async () => {
-      findButton(renderer, "Stop & Process Note").props.onPress();
+      findButton(renderer, "Stop recording").props.onPress();
     });
 
     const uploadButton = findButton(renderer, "Upload Recap");
@@ -911,7 +889,7 @@ describe("VoiceCaptureScreen", () => {
     });
 
     await act(async () => {
-      findButton(renderer, "Stop & Process Note").props.onPress();
+      findButton(renderer, "Stop recording").props.onPress();
       // Allow the 300ms retry timeout to elapse
       await new Promise((resolve) => setTimeout(resolve, 350));
     });
@@ -963,7 +941,7 @@ describe("VoiceCaptureScreen", () => {
       findButton(renderer, "Start Recording").props.onPress();
     });
     await act(async () => {
-      findButton(renderer, "Stop & Process Note").props.onPress();
+      findButton(renderer, "Stop recording").props.onPress();
     });
     await act(async () => {
       findButton(renderer, "Upload Recap").props.onPress();
@@ -1033,7 +1011,7 @@ describe("VoiceCaptureScreen", () => {
       findButton(renderer, "Start Recording").props.onPress();
     });
     await act(async () => {
-      findButton(renderer, "Stop & Process Note").props.onPress();
+      findButton(renderer, "Stop recording").props.onPress();
     });
     await act(async () => {
       findButton(renderer, "Upload Recap").props.onPress();
@@ -1055,6 +1033,46 @@ describe("VoiceCaptureScreen", () => {
       storageKey: "voice/upload-1/recap.m4a",
       durationSeconds: 31,
     }));
+  });
+
+  it("shows the same length after stopping that it saves", async () => {
+    mockRecorder.uri = "file:///mock/recording.m4a";
+    mockAudioState.durationMillis = 42700;
+    const uploadRecap = vi.fn(async () => ({
+      uploadId: "upload-1",
+      clinicId: "clinic-1",
+      patientId: "patient-1",
+      uploadUrl: "https://storage.example.com/presigned-upload-url",
+      storageKey: "voice/upload-1/recap.m4a",
+      expiresAt: "2026-04-29T00:00:00.000Z",
+    }));
+    const renderer = await render(
+      <VoiceCaptureScreen
+        clinicId="clinic-1"
+        patientId="patient-1"
+        uploadRecap={uploadRecap}
+        completeUpload={vi.fn(async () => ({
+          uploadId: "upload-1",
+          clinicId: "clinic-1",
+          patientId: "patient-1",
+          status: "uploaded" as const,
+          completedAt: "2026-04-29T00:00:00.000Z",
+          transcriptionJobId: "job-1",
+        }))}
+      />,
+    );
+    await act(async () => {
+      findButton(renderer, "Start Recording").props.onPress();
+    });
+    await act(async () => {
+      findButton(renderer, "Stop recording").props.onPress();
+    });
+    expect(hasText(renderer, "00:43")).toBe(true);
+    await act(async () => {
+      findButton(renderer, "Upload Recap").props.onPress();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(uploadRecap).toHaveBeenCalledWith(expect.objectContaining({ durationSeconds: 43 }));
   });
 
   it("uses the stopped duration snapshot when recorder state resets before upload", async () => {
@@ -1090,7 +1108,7 @@ describe("VoiceCaptureScreen", () => {
       findButton(renderer, "Start Recording").props.onPress();
     });
     await act(async () => {
-      findButton(renderer, "Stop & Process Note").props.onPress();
+      findButton(renderer, "Stop recording").props.onPress();
     });
 
     mockAudioState.durationMillis = 0;
@@ -1142,7 +1160,7 @@ describe("VoiceCaptureScreen", () => {
       findButton(renderer, "Start Recording").props.onPress();
     });
     await act(async () => {
-      findButton(renderer, "Stop & Process Note").props.onPress();
+      findButton(renderer, "Stop recording").props.onPress();
     });
     await act(async () => {
       findButton(renderer, "Upload Recap").props.onPress();
@@ -1198,7 +1216,7 @@ describe("VoiceCaptureScreen", () => {
         findButton(renderer, "Start Recording").props.onPress();
       });
       await act(async () => {
-        findButton(renderer, "Stop & Process Note").props.onPress();
+        findButton(renderer, "Stop recording").props.onPress();
       });
       await act(async () => {
         findButton(renderer, "Upload Recap").props.onPress();
@@ -1264,7 +1282,7 @@ describe("VoiceCaptureScreen", () => {
         findButton(renderer, "Start Recording").props.onPress();
       });
       await act(async () => {
-        findButton(renderer, "Stop & Process Note").props.onPress();
+        findButton(renderer, "Stop recording").props.onPress();
       });
       await act(async () => {
         findButton(renderer, "Upload Recap").props.onPress();
@@ -1357,7 +1375,7 @@ describe("VoiceCaptureScreen", () => {
         findButton(renderer, "Start Recording").props.onPress();
       });
       await act(async () => {
-        findButton(renderer, "Stop & Process Note").props.onPress();
+        findButton(renderer, "Stop recording").props.onPress();
       });
       await act(async () => {
         findButton(renderer, "Upload Recap").props.onPress();
@@ -1440,7 +1458,7 @@ describe("VoiceCaptureScreen", () => {
         findButton(renderer, "Start Recording").props.onPress();
       });
       await act(async () => {
-        findButton(renderer, "Stop & Process Note").props.onPress();
+        findButton(renderer, "Stop recording").props.onPress();
       });
       await act(async () => {
         findButton(renderer, "Upload Recap").props.onPress();
@@ -1502,7 +1520,7 @@ describe("VoiceCaptureScreen", () => {
       findButton(renderer, "Start Recording").props.onPress();
     });
     await act(async () => {
-      findButton(renderer, "Stop & Process Note").props.onPress();
+      findButton(renderer, "Stop recording").props.onPress();
     });
     await act(async () => {
       findButton(renderer, "Upload Recap").props.onPress();
@@ -1561,7 +1579,7 @@ describe("VoiceCaptureScreen", () => {
       findButton(renderer, "Start Recording").props.onPress();
     });
     await act(async () => {
-      findButton(renderer, "Stop & Process Note").props.onPress();
+      findButton(renderer, "Stop recording").props.onPress();
     });
     await act(async () => {
       findButton(renderer, "Upload Recap").props.onPress();
@@ -1622,7 +1640,7 @@ describe("VoiceCaptureScreen", () => {
       findButton(renderer, "Start Recording").props.onPress();
     });
     await act(async () => {
-      findButton(renderer, "Stop & Process Note").props.onPress();
+      findButton(renderer, "Stop recording").props.onPress();
     });
     await act(async () => {
       findButton(renderer, "Upload Recap").props.onPress();
@@ -1646,6 +1664,29 @@ describe("VoiceCaptureScreen", () => {
         transcriptionJobId: "transcription-job-1",
       }),
     );
+  });
+
+  describe("consent checked before recording", () => {
+    it("asks for consent above Start Recording when the server says none is on file", async () => {
+      mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ success: true, data: { hasConsent: false } }) });
+      const renderer = await render(<VoiceCaptureScreen clinicId="clinic-1" patientId="patient-1" uploadRecap={vi.fn()} completeUpload={vi.fn()} />);
+      expect(renderer.root.findByProps({ testID: "voice-capture-consent-first-card" })).toBeTruthy();
+      expect(() => findButton(renderer, "Start Recording")).toThrow();
+      mockFetch.mockResolvedValueOnce({ ok: true, status: 201, json: async () => ({ success: true, data: {} }) });
+      await act(async () => {
+        renderer.root.findByProps({ testID: "voice-capture-consent-confirm-button" }).props.onPress();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      expect(() => findButton(renderer, "Start Recording")).not.toThrow();
+    });
+  });
+
+  describe("waveform", () => {
+    it("follows the input level and stays flat without one", () => {
+      expect(buildWaveformBars("recording", -60).every((h) => h <= 12)).toBe(true);
+      expect(Math.max(...buildWaveformBars("recording", 0))).toBeGreaterThan(40);
+      expect(new Set(buildWaveformBars("recording")).size).toBe(new Set(buildWaveformBars("idle")).size);
+    });
   });
 
   describe("consent gate", () => {
@@ -1672,7 +1713,7 @@ describe("VoiceCaptureScreen", () => {
         findButton(renderer, "Start Recording").props.onPress();
       });
       await act(async () => {
-        findButton(renderer, "Stop & Process Note").props.onPress();
+        findButton(renderer, "Stop recording").props.onPress();
       });
 
       // Trigger upload — should show consent button after rejection
@@ -1688,6 +1729,8 @@ describe("VoiceCaptureScreen", () => {
     });
 
     it("shows consent confirmation when upload completion returns patient_consent_required", async () => {
+      // The screen asks the server for consent status on open; answer "unknown".
+      mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ success: true, data: {} }) });
       mockRecorder.uri = "file:///mock/recording.m4a";
       mockAudioState.durationMillis = 5000;
 
@@ -1727,7 +1770,7 @@ describe("VoiceCaptureScreen", () => {
         findButton(renderer, "Start Recording").props.onPress();
       });
       await act(async () => {
-        findButton(renderer, "Stop & Process Note").props.onPress();
+        findButton(renderer, "Stop recording").props.onPress();
       });
       await act(async () => {
         findButton(renderer, "Upload Recap").props.onPress();
@@ -1740,6 +1783,8 @@ describe("VoiceCaptureScreen", () => {
     });
 
     it("calls consent endpoint when clinician confirms consent", async () => {
+      // The screen asks the server for consent status on open; answer "unknown".
+      mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ success: true, data: {} }) });
       mockRecorder.uri = "file:///mock/recording.m4a";
       mockAudioState.durationMillis = 5000;
 
@@ -1799,7 +1844,7 @@ describe("VoiceCaptureScreen", () => {
         findButton(renderer, "Start Recording").props.onPress();
       });
       await act(async () => {
-        findButton(renderer, "Stop & Process Note").props.onPress();
+        findButton(renderer, "Stop recording").props.onPress();
       });
 
       // Upload — triggers consent required
@@ -1817,7 +1862,7 @@ describe("VoiceCaptureScreen", () => {
       // Verify consent endpoint was called
       const consentCalls = mockFetch.mock.calls.filter(
         (call: unknown[]) =>
-          typeof call[0] === "string" && call[0].includes("/api/v1/voice/consents"),
+          typeof call[0] === "string" && call[0].includes("/api/v1/voice/consents") && (call[1] as { method?: string })?.method === "POST",
       );
       expect(consentCalls.length).toBeGreaterThanOrEqual(1);
 
@@ -1834,6 +1879,8 @@ describe("VoiceCaptureScreen", () => {
     });
 
     it("completes presigned upload sequence after consent confirmation", async () => {
+      // The screen asks the server for consent status on open; answer "unknown".
+      mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ success: true, data: {} }) });
       mockRecorder.uri = "file:///mock/recording.m4a";
       mockAudioState.durationMillis = 5000;
 
@@ -1892,7 +1939,7 @@ describe("VoiceCaptureScreen", () => {
         findButton(renderer, "Start Recording").props.onPress();
       });
       await act(async () => {
-        findButton(renderer, "Stop & Process Note").props.onPress();
+        findButton(renderer, "Stop recording").props.onPress();
       });
 
       // Upload triggers consent required

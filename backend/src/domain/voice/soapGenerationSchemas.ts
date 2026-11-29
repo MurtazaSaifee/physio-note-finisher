@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { soapSectionsSchema } from "../notes/noteSchemas.js";
+import { MAX_CLINICAL_TEXT_CHARS, soapSectionsSchema } from "../notes/noteSchemas.js";
 
 export const soapSectionKeySchema = z.enum([
   "subjective",
@@ -9,7 +9,7 @@ export const soapSectionKeySchema = z.enum([
   "plan",
 ]);
 
-const cleanTextSchema = z.string().trim().min(1);
+const cleanTextSchema = z.string().trim().min(1).max(MAX_CLINICAL_TEXT_CHARS);
 
 export const soapGenerationBodySchema = z
   .object({

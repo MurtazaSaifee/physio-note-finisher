@@ -1,8 +1,5 @@
 import React, { useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import DateTimePicker from "@react-native-community/datetimepicker";
-import type { DateTimePickerEvent } from "@react-native-community/datetimepicker";
-import { Calendar, Clock } from "lucide-react-native";
 
 import {
   MeridianButton,
@@ -13,115 +10,32 @@ import { MeridianScreenHeader } from "../../ui/meridian/ScreenHeader";
 import { meridian } from "../../ui/meridian/tokens";
 import { typography } from "../../ui/meridian/typography";
 import { usePatientList } from "../../patients/hooks/usePatients";
+import { formatClinicalDate } from "../../ui/formatClinicalDate";
 import { useCreateAppointment } from "../hooks/useAppointments";
+import { DurationChips } from "../ui/DurationChips";
+import {
+  WhenPicker,
+  formatDateInputValue,
+  formatScheduledAtValue,
+  formatTimeInputValue,
+  nextQuarterHour,
+} from "../ui/WhenPicker";
 
-function formatDateInputValue(date: Date): string {
-  const offset = date.getTimezoneOffset();
-  const localDate = new Date(date.getTime() - offset * 60 * 1000);
-  return localDate.toISOString().split("T")[0] ?? "";
-}
-
-function formatTimeInputValue(date: Date): string {
-  return `${date.getHours().toString().padStart(2, "0")}:${date
-    .getMinutes()
-    .toString()
-    .padStart(2, "0")}`;
-}
-
-function parseLocalDateValue(value: string): Date | null {
-  const values = value.split("-").map(Number);
-  const yearValue = values[0];
-  const monthValue = values[1];
-  const dayValue = values[2];
-  if (
-    values.length !== 3 ||
-    yearValue === undefined ||
-    monthValue === undefined ||
-    dayValue === undefined ||
-    !Number.isInteger(yearValue) ||
-    !Number.isInteger(monthValue) ||
-    !Number.isInteger(dayValue)
-  ) {
-    return null;
+function patientDisambiguator(patient: {
+  dateOfBirth?: string | null;
+  phone?: string | null;
+}): string | null {
+  const born = formatClinicalDate(patient.dateOfBirth);
+  if (born) {
+    return `Born ${born}`;
   }
-
-  const date = new Date(yearValue, monthValue - 1, dayValue);
-  return date.getFullYear() === yearValue &&
-      date.getMonth() === monthValue - 1 &&
-      date.getDate() === dayValue
-    ? date
-    : null;
-}
-
-function formatDateDisplayValue(dateValue: string): string {
-  if (!dateValue) {
-    return "Select date";
-  }
-
-  const date = parseLocalDateValue(dateValue);
-  if (!date) {
-    return "Select date";
-  }
-
-  return date.toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  });
-}
-
-function getTimezoneOffsetString(date: Date): string {
-  const offset = date.getTimezoneOffset();
-  const sign = offset <= 0 ? "+" : "-";
-  const absoluteOffset = Math.abs(offset);
-  const hours = Math.floor(absoluteOffset / 60).toString().padStart(2, "0");
-  const minutes = (absoluteOffset % 60).toString().padStart(2, "0");
-  return `${sign}${hours}:${minutes}`;
-}
-
-function formatScheduledAtValue(dateValue: string, timeValue: string): string | null {
-  const date = parseLocalDateValue(dateValue);
-  const timeValues = timeValue.split(":").map(Number);
-  const hours = timeValues[0];
-  const minutes = timeValues[1];
-  if (
-    !date ||
-    timeValues.length !== 2 ||
-    hours === undefined ||
-    minutes === undefined ||
-    !Number.isInteger(hours) ||
-    !Number.isInteger(minutes) ||
-    hours < 0 ||
-    hours > 23 ||
-    minutes < 0 ||
-    minutes > 59
-  ) {
-    return null;
-  }
-
-  const localDateTime = new Date(
-    date.getFullYear(),
-    date.getMonth(),
-    date.getDate(),
-    hours,
-    minutes,
-  );
-  if (
-    localDateTime.getFullYear() !== date.getFullYear() ||
-    localDateTime.getMonth() !== date.getMonth() ||
-    localDateTime.getDate() !== date.getDate() ||
-    localDateTime.getHours() !== hours ||
-    localDateTime.getMinutes() !== minutes
-  ) {
-    return null;
-  }
-
-  return `${dateValue}T${timeValue}:00${getTimezoneOffsetString(localDateTime)}`;
+  const digits = patient.phone?.replace(/\D/g, "") ?? "";
+  return digits.length >= 4 ? `Phone ending ${digits.slice(-4)}` : null;
 }
 
 export type NewAppointmentScreenProps = {
   onBack: () => void;
-  onCreated: (appointmentId: string) => void;
+  onCreated: (appointmentId: string, scheduledAt: string) => void;
   prefillPatientId?: string | undefined;
   prefillPatientName?: string;
   prefillScheduledAt?: string;
@@ -142,15 +56,9 @@ export function NewAppointmentScreen({
   const createMutation = useCreateAppointment();
   const initialDateRef = useRef<Date | null>(null);
   if (initialDateRef.current === null) {
-    initialDateRef.current = prefillScheduledAt ? new Date(prefillScheduledAt) : new Date();
-  }
-  const datePickerFallbackRef = useRef<Date | null>(null);
-  if (datePickerFallbackRef.current === null) {
-    datePickerFallbackRef.current = new Date();
-  }
-  const timePickerFallbackRef = useRef<Date | null>(null);
-  if (timePickerFallbackRef.current === null) {
-    timePickerFallbackRef.current = new Date(2000, 0, 1, 9, 0, 0, 0);
+    initialDateRef.current = prefillScheduledAt
+      ? new Date(prefillScheduledAt)
+      : nextQuarterHour(new Date());
   }
 
   const [selectedPatientId, setSelectedPatientId] = useState<string>(prefillPatientId ?? "");
@@ -161,18 +69,10 @@ export function NewAppointmentScreen({
   const [timeValue, setTimeValue] = useState<string>(() =>
     formatTimeInputValue(initialDateRef.current ?? new Date()),
   );
-  const [durationMinutes, setDurationMinutes] = useState<number>(30);
+  const [durationMinutes, setDurationMinutes] = useState<number>(45);
   const [notes, setNotes] = useState<string>("");
-  const [showDatePicker, setShowDatePicker] = useState(false);
-  const [showTimePicker, setShowTimePicker] = useState(false);
 
   const patients = patientListQuery.data?.items ?? [];
-  const datePickerValue = dateValue
-    ? (parseLocalDateValue(dateValue) ?? datePickerFallbackRef.current ?? new Date())
-    : (datePickerFallbackRef.current ?? new Date());
-  const timePickerValue = timeValue
-    ? new Date(`2000-01-01T${timeValue}`)
-    : (timePickerFallbackRef.current ?? new Date(2000, 0, 1, 9, 0, 0, 0));
   const selectedPatient = useMemo(
     () =>
       selectedPatientId
@@ -193,24 +93,6 @@ export function NewAppointmentScreen({
   const createAppointmentGuidance = appointmentRequirementSummary
     ? `${appointmentRequirementSummary.charAt(0).toUpperCase()}${appointmentRequirementSummary.slice(1)} to create an appointment.`
     : null;
-
-  const handleDateChange = (event: DateTimePickerEvent, selectedDate?: Date) => {
-    setShowDatePicker(false);
-    if (event.type !== "set" || !selectedDate) {
-      return;
-    }
-
-    setDateValue(formatDateInputValue(selectedDate));
-  };
-
-  const handleTimeChange = (event: DateTimePickerEvent, selectedDate?: Date) => {
-    setShowTimePicker(false);
-    if (event.type !== "set" || !selectedDate) {
-      return;
-    }
-
-    setTimeValue(formatTimeInputValue(selectedDate));
-  };
 
   const handlePatientSelect = (patient: { id: string; fullName: string }) => {
     setSelectedPatientId(patient.id);
@@ -237,7 +119,7 @@ export function NewAppointmentScreen({
       notes: notes || null,
     });
 
-    onCreated(appointment.id);
+    onCreated(appointment.id, scheduledAt);
   };
 
   return (
@@ -252,7 +134,7 @@ export function NewAppointmentScreen({
         />
       </View>
 
-      <ScrollView contentContainerStyle={styles.form}>
+      <ScrollView contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled">
         <View style={styles.section}>
           <Text style={styles.sectionLabel}>Patient</Text>
 
@@ -301,6 +183,9 @@ export function NewAppointmentScreen({
                         style={({ pressed }) => [styles.patientRow, pressed && styles.pressed]}
                       >
                         <Text style={styles.patientRowText}>{patient.fullName}</Text>
+                        {patientDisambiguator(patient) ? (
+                          <Text style={styles.patientRowMeta}>{patientDisambiguator(patient)}</Text>
+                        ) : null}
                       </Pressable>
                     ))
                   ) : (
@@ -342,80 +227,19 @@ export function NewAppointmentScreen({
           ) : null}
         </View>
 
-        <View style={styles.section}>
-          <Text style={styles.sectionLabel}>Date</Text>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Select date"
-            testID="new-appointment-date-picker"
-            onPress={() => setShowDatePicker(true)}
-            style={({ pressed }) => [styles.dateTimeButton, pressed && styles.pressed]}
-          >
-            <Calendar color={meridian.color.textSubtle} size={18} />
-            <Text style={styles.dateTimeButtonText}>{formatDateDisplayValue(dateValue)}</Text>
-          </Pressable>
-          {showDatePicker && (
-            <DateTimePicker
-              value={datePickerValue}
-              mode="date"
-              display="default"
-              onChange={handleDateChange}
-              testID="new-appointment-date-datetimepicker"
-            />
-          )}
-        </View>
+        <WhenPicker
+          dateValue={dateValue}
+          timeValue={timeValue}
+          onDateChange={setDateValue}
+          onTimeChange={setTimeValue}
+          testIDPrefix="new-appointment"
+        />
 
-        <View style={styles.section}>
-          <Text style={styles.sectionLabel}>Time</Text>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Select time"
-            testID="new-appointment-time-picker"
-            onPress={() => setShowTimePicker(true)}
-            style={({ pressed }) => [styles.dateTimeButton, pressed && styles.pressed]}
-          >
-            <Clock color={meridian.color.textSubtle} size={18} />
-            <Text style={styles.dateTimeButtonText}>{timeValue || "Select time"}</Text>
-          </Pressable>
-          {showTimePicker && (
-            <DateTimePicker
-              value={timePickerValue}
-              mode="time"
-              display="default"
-              onChange={handleTimeChange}
-              testID="new-appointment-time-datetimepicker"
-            />
-          )}
-        </View>
-
-        <View style={styles.section}>
-          <Text style={styles.sectionLabel}>Duration</Text>
-          <View style={styles.durationRow}>
-            {[15, 30, 45, 60].map((min) => (
-              <Pressable
-                key={min}
-                accessibilityRole="button"
-                accessibilityLabel={`${min} minutes`}
-                accessibilityState={{ selected: durationMinutes === min }}
-                testID={`new-appointment-duration-${min}-chip`}
-                onPress={() => setDurationMinutes(min)}
-                style={[
-                  styles.durationChip,
-                  durationMinutes === min && styles.durationChipSelected,
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.durationChipText,
-                    durationMinutes === min && styles.durationChipTextSelected,
-                  ]}
-                >
-                  {min} min
-                </Text>
-              </Pressable>
-            ))}
-          </View>
-        </View>
+        <DurationChips
+          value={durationMinutes}
+          onChange={setDurationMinutes}
+          testIDPrefix="new-appointment"
+        />
 
         <View style={styles.section}>
           <Text style={styles.sectionLabel}>Notes</Text>
@@ -503,6 +327,10 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: meridian.color.border,
   },
+  patientRowMeta: {
+    ...typography.label,
+    color: meridian.color.textSubtle,
+  },
   patientRowText: {
     ...typography.body,
     color: meridian.color.text,
@@ -553,31 +381,6 @@ const styles = StyleSheet.create({
     ...typography.label,
     color: meridian.color.primary,
   },
-  durationRow: {
-    flexDirection: "row",
-    gap: meridian.spacing.sm,
-  },
-  durationChip: {
-    flex: 1,
-    paddingVertical: meridian.spacing.sm,
-    borderRadius: meridian.radius.control,
-    backgroundColor: meridian.color.surface,
-    borderWidth: 1,
-    borderColor: meridian.color.border,
-    alignItems: "center",
-  },
-  durationChipSelected: {
-    borderColor: meridian.color.primary,
-    backgroundColor: meridian.color.primarySoft,
-  },
-  durationChipText: {
-    ...typography.label,
-    color: meridian.color.text,
-  },
-  durationChipTextSelected: {
-    color: meridian.color.primary,
-    fontWeight: "600",
-  },
   notesInput: {
     minHeight: 80,
     textAlignVertical: "top",
@@ -591,20 +394,5 @@ const styles = StyleSheet.create({
     ...typography.label,
     color: meridian.color.destructive,
     marginBottom: meridian.spacing.md,
-  },
-  dateTimeButton: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: meridian.spacing.sm,
-    backgroundColor: meridian.color.surface,
-    borderRadius: meridian.radius.control,
-    borderWidth: 1,
-    borderColor: meridian.color.border,
-    paddingHorizontal: meridian.spacing.md,
-    paddingVertical: meridian.spacing.md,
-  },
-  dateTimeButtonText: {
-    ...typography.body,
-    color: meridian.color.text,
   },
 });

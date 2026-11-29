@@ -266,6 +266,30 @@ export class PrismaAuthRepository implements AuthRepository {
     maxResends: number;
   }): Promise<OtpResendReservation> {
     const eligibleBefore = new Date(input.now.getTime() - input.cooldownMs);
+    // Once the last code has expired, the resend count starts again.
+    // Without this, three resends left the state at "limit reached" for
+    // good, and anyone could block a person's password reset by asking for
+    // four codes.
+    const restarted = await prisma.otpState.updateMany({
+      where: {
+        userId: input.userId,
+        clinicId: input.clinicId,
+        expiresAt: { lte: input.now },
+        lastSentAt: { lte: eligibleBefore },
+      },
+      data: {
+        email: input.email,
+        codeHash: input.codeHash,
+        expiresAt: input.expiresAt,
+        attempts: 0,
+        resends: 0,
+        lastSentAt: input.now,
+      },
+    });
+    if (restarted.count === 1) {
+      return { status: "reserved", resends: 0 };
+    }
+
     const reserved = await prisma.otpState.updateMany({
       where: {
         userId: input.userId,

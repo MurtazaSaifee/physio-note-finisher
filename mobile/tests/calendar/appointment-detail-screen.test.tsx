@@ -121,6 +121,14 @@ vi.mock("../../features/appointments/hooks/useAppointments.js", () => ({
   })),
 }));
 
+const timelineItems = vi.hoisted(() => ({
+  items: [] as Array<Record<string, unknown>>,
+}));
+
+vi.mock("../../features/patients/hooks/usePatients.js", () => ({
+  usePatientTimeline: vi.fn(() => ({ data: { items: timelineItems.items } })),
+}));
+
 const meridianButtonCalls: Array<{
   label: string;
   disabled?: boolean;
@@ -178,6 +186,8 @@ afterEach(() => {
 
 describe("appointment detail screen", () => {
   it("renders patient name, time, and status for an upcoming appointment", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-04-30T05:00:00.000Z"));
     let renderer: TestRenderer.ReactTestRenderer | undefined;
 
     await act(async () => {
@@ -200,6 +210,8 @@ describe("appointment detail screen", () => {
   });
 
   it("uses plain status copy before presenting the appointment proceed action", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-04-30T05:00:00.000Z"));
     let renderer: TestRenderer.ReactTestRenderer | undefined;
 
     await act(async () => {
@@ -325,6 +337,24 @@ describe("appointment detail screen", () => {
     expect(cancelMutateAsync).not.toHaveBeenCalled();
   });
 
+  it("says so when cancelling fails and keeps the question open", async () => {
+    cancelMutateAsync.mockRejectedValueOnce(new Error("Network request failed"));
+    let renderer: TestRenderer.ReactTestRenderer | undefined;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <AppointmentDetailScreen appointmentId="appt-1" onBack={() => undefined} onStartSession={() => undefined} />,
+      );
+      await Promise.resolve();
+    });
+    await act(async () => renderer?.root.findByProps({ testID: "appointment-detail-cancel-button" }).props.onPress());
+    await act(async () => {
+      renderer?.root.findByProps({ testID: "appointment-detail-confirm-cancel-button" }).props.onPress();
+      await Promise.resolve();
+    });
+    expect(collectText(renderer?.toJSON() ?? null)).toContain("Could not cancel. Check your connection and try again.");
+    expect(renderer?.root.findByProps({ testID: "appointment-detail-confirm-cancel-button" })).toBeTruthy();
+  });
+
   it("cancels only after the confirmation action is pressed", async () => {
     let renderer: TestRenderer.ReactTestRenderer | undefined;
 
@@ -382,11 +412,60 @@ describe("appointment detail screen", () => {
     expect(startSessionButton).toBeDefined();
     expect(startSessionButton?.disabled).toBe(true);
     expect(startSessionButton?.accessibilityHint).toBe(
-      "Start Session becomes available one hour before this visit.",
+      "Start Session becomes available on the day of this visit.",
     );
     expect(collectText(renderer?.toJSON() ?? null)).toContain(
-      "Start Session becomes available one hour before this visit.",
+      "Start Session becomes available on the day of this visit.",
     );
+  });
+
+  it("shows the last visit and a Resume draft button when the patient has an unfinished note", async () => {
+    timelineItems.items = [
+      { id: "s-old", sessionDate: "2026-04-01T09:00:00.000Z", noteStatus: "finalized", finalNotePreview: "Knee pain improving" },
+      { id: "s-draft", sessionDate: "2026-04-20T09:00:00.000Z", noteStatus: "draft", finalNotePreview: null },
+    ];
+    const onResumeDraft = vi.fn();
+    meridianButtonCalls.length = 0;
+    let renderer: TestRenderer.ReactTestRenderer | undefined;
+
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <AppointmentDetailScreen
+          appointmentId="appt-1"
+          onBack={() => undefined}
+          onStartSession={() => undefined}
+          onResumeDraft={onResumeDraft}
+        />,
+      );
+      await Promise.resolve();
+    });
+
+    expect(collectText(renderer?.toJSON() ?? null)).toContain("Knee pain improving");
+    const resume = meridianButtonCalls.find((c) => c.label === "Resume draft");
+    expect(resume).toBeDefined();
+    resume?.onPress?.();
+    expect(onResumeDraft).toHaveBeenCalledWith("patient-1", "s-draft");
+    timelineItems.items = [];
+  });
+
+  it("allows Start Session any time on the day of the visit", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const visit = new Date("2026-04-30T09:00:00.000Z");
+    vi.setSystemTime(new Date(visit.getFullYear(), visit.getMonth(), visit.getDate(), 0, 5));
+    meridianButtonCalls.length = 0;
+
+    await act(async () => {
+      TestRenderer.create(
+        <AppointmentDetailScreen
+          appointmentId="appt-1"
+          onBack={() => undefined}
+          onStartSession={() => undefined}
+        />,
+      );
+      await Promise.resolve();
+    });
+
+    expect(meridianButtonCalls.find((c) => c.label === "Start Session")?.disabled).toBe(false);
   });
 
   it("fires onStartSession when Start Session is pressed for a near upcoming appointment", async () => {
@@ -412,7 +491,7 @@ describe("appointment detail screen", () => {
     expect(startSessionButton?.disabled).toBe(false);
     expect(startSessionButton?.accessibilityHint).toBeUndefined();
     expect(collectText(renderer?.toJSON() ?? null)).not.toContain(
-      "Start Session becomes available one hour before this visit.",
+      "Start Session becomes available on the day of this visit.",
     );
 
     await act(async () => {
@@ -497,5 +576,37 @@ describe("appointment detail screen", () => {
 
     expect(text).not.toContain("Share Reminder");
     expect(text).not.toContain("Copy to clipboard");
+  });
+
+  it("offers Change time on an upcoming visit and not on a completed one", async () => {
+    const onChangeTime = vi.fn();
+    meridianButtonCalls.length = 0;
+    await act(async () => {
+      TestRenderer.create(
+        <AppointmentDetailScreen
+          appointmentId="appt-1"
+          onBack={() => undefined}
+          onStartSession={() => undefined}
+          onChangeTime={onChangeTime}
+        />,
+      );
+      await Promise.resolve();
+    });
+    meridianButtonCalls.find((c) => c.label === "Change time")?.onPress?.();
+    expect(onChangeTime).toHaveBeenCalledWith("appt-1");
+
+    meridianButtonCalls.length = 0;
+    await act(async () => {
+      TestRenderer.create(
+        <AppointmentDetailScreen
+          appointmentId="appt-2"
+          onBack={() => undefined}
+          onStartSession={() => undefined}
+          onChangeTime={onChangeTime}
+        />,
+      );
+      await Promise.resolve();
+    });
+    expect(meridianButtonCalls.find((c) => c.label === "Change time")).toBeUndefined();
   });
 });

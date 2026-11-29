@@ -10,6 +10,7 @@ import type {
   RecentSessionStatus,
   UpdatePatientRequest,
 } from "../../../../shared/contracts/patients.js";
+import { NOTE_STATUS_VALUES, PATIENT_SEX_VALUES, dbEnumOrNull, dbStringArray } from "../../data/dbValues.js";
 
 export class PatientNotFoundError extends Error {
   constructor() {
@@ -213,12 +214,12 @@ function toWorkspaceFields(
   const recentSession = sessions[0];
 
   return {
-    conditionTags: row.conditionTags ?? [],
+    conditionTags: dbStringArray(row.conditionTags, "Patient.conditionTags"),
     lastVisitDate: recentSession
       ? recentSession.startedAt.toISOString()
       : null,
     unfinishedNoteCount: row._count?.sessions ?? 0,
-    recentSessionStatus: recentSession?.noteStatus ?? null,
+    recentSessionStatus: dbEnumOrNull(recentSession?.noteStatus ?? null, NOTE_STATUS_VALUES, "Session.noteStatus"),
     nextAppointment: null,
   };
 }
@@ -229,7 +230,7 @@ function toPatientRecord(row: PatientRecordRow): PatientRecord {
     clinicId: row.clinicId,
     fullName: row.fullName,
     dateOfBirth: formatDateOnly(row.dateOfBirth),
-    sex: row.sex,
+    sex: dbEnumOrNull(row.sex, PATIENT_SEX_VALUES, "Patient.sex"),
     phone: row.phone,
     email: row.email,
     addressLine: row.addressLine,
@@ -251,7 +252,7 @@ async function toPatientProfile(
     id: row.id,
     fullName: row.fullName,
     dateOfBirth: formatDateOnly(row.dateOfBirth),
-    sex: row.sex,
+    sex: dbEnumOrNull(row.sex, PATIENT_SEX_VALUES, "Patient.sex"),
     phone: row.phone,
     email: row.email,
     addressLine: row.addressLine,
@@ -269,7 +270,7 @@ function toPatientListItem(row: PatientListRow): PatientListItem {
     id: row.id,
     fullName: row.fullName,
     dateOfBirth: formatDateOnly(row.dateOfBirth),
-    sex: row.sex,
+    sex: dbEnumOrNull(row.sex, PATIENT_SEX_VALUES, "Patient.sex"),
     phone: row.phone,
     email: row.email,
     addressLine: row.addressLine,

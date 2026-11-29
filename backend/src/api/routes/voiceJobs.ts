@@ -26,6 +26,7 @@ import {
   parseOrBadRequest,
   sendInvalidPayload,
 } from "../middleware/common.js";
+import { enforceClinicAiQuota } from "../middleware/clinicQuota.js";
 import type { StageQueue } from "../../workers/voiceWorker.js";
 import { createLogger } from "../../observability/logger.js";
 
@@ -95,6 +96,9 @@ export function registerVoiceJobRoutes(
       }
 
       const authenticated = request as AuthenticatedRequest;
+      if (!(await enforceClinicAiQuota(authenticated.auth.clinicId, "voice", reply))) {
+        return;
+      }
 
       try {
         const data = await retryVoiceJob(

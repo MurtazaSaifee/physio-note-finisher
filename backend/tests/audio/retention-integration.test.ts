@@ -55,7 +55,7 @@ describe("retention integration", () => {
   });
 
   describe("expired record detection and deletion", () => {
-    it("finds voice jobs older than retention period", () => {
+    it("finds voice jobs older than retention period", async () => {
       const oldJob = enqueueTranscriptionJob(store, {
         clinicId: "clinic-a",
         patientId: "patient-1",
@@ -65,7 +65,7 @@ describe("retention integration", () => {
       job.createdAt = daysAgo(8).toISOString();
       store.jobs.set(oldJob.jobId, job);
 
-      const expired = getExpiredAudioRecords({
+      const expired = await getExpiredAudioRecords({
         clinicId: "clinic-a",
         retentionPeriod: "7d",
         batchSize: 100,
@@ -75,7 +75,7 @@ describe("retention integration", () => {
       expect(expired.map((j) => j.jobId)).toContain(oldJob.jobId);
     });
 
-    it("returns empty for forever retention", () => {
+    it("returns empty for forever retention", async () => {
       const job = enqueueTranscriptionJob(store, {
         clinicId: "clinic-a",
         patientId: "patient-1",
@@ -85,7 +85,7 @@ describe("retention integration", () => {
       entry.createdAt = daysAgo(365).toISOString();
       store.jobs.set(job.jobId, entry);
 
-      const expired = getExpiredAudioRecords({
+      const expired = await getExpiredAudioRecords({
         clinicId: "clinic-a",
         retentionPeriod: "forever",
         batchSize: 100,

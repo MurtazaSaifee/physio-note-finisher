@@ -52,7 +52,7 @@ function mockGoogleApis(options: {
     eventsUpdateMock.mockResolvedValue(options.eventsUpdateResponse);
   }
 
-  vi.doMock("googleapis", () => ({
+  vi.doMock("../../src/domain/google-calendar/googleSdk.js", () => ({
     google: {
       auth: {
         OAuth2: vi.fn().mockImplementation(function () { return ({
@@ -78,7 +78,7 @@ function mockGoogleApis(options: {
 
 afterEach(() => {
   vi.clearAllMocks();
-  vi.doUnmock("googleapis");
+  vi.doUnmock("../../src/domain/google-calendar/googleSdk.js");
 });
 
 // ================================================================

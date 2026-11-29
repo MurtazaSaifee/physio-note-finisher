@@ -5,58 +5,71 @@ import { MeridianButton } from "../../ui/meridian/primitives";
 import { MeridianScreenHeader } from "../../ui/meridian/ScreenHeader";
 import { meridian } from "../../ui/meridian/tokens";
 import { typography } from "../../ui/meridian/typography";
+import { usePatientTimeline } from "../../patients/hooks/usePatients";
+import { appointmentStatusLabel } from "../appointmentStatusLabel";
+import { formatClinicalDate, formatClinicalWeekdayDate } from "../../ui/formatClinicalDate";
 import { useAppointmentDetail, useCancelAppointment, useStartSessionFromAppointment } from "../hooks/useAppointments";
 
 function formatDateTime(dateString: string): string {
   const date = new Date(dateString);
-  const datePart = date.toLocaleDateString("en-US", {
-    weekday: "long",
-    month: "short",
-    day: "numeric",
-  });
-  const timePart = date.toLocaleTimeString("en-US", {
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  });
-  return `${datePart} at ${timePart}`;
+  const hours = String(date.getHours()).padStart(2, "0");
+  const minutes = String(date.getMinutes()).padStart(2, "0");
+  return `${formatClinicalWeekdayDate(date)} at ${hours}:${minutes}`;
 }
 
-function formatAppointmentStatus(status: string): string {
-  if (status === "upcoming") {
-    return "Scheduled";
-  }
-
-  return status.charAt(0).toUpperCase() + status.slice(1).toLowerCase();
-}
-
-function isMoreThanOneHourAway(scheduledAt: string): boolean {
-  const now = Date.now();
-  const scheduled = new Date(scheduledAt).getTime();
-  return scheduled - now > 60 * 60 * 1000;
+// Start Session is open all day on the day of the visit.
+function isTooEarlyToStart(scheduledAt: string): boolean {
+  const now = new Date();
+  const scheduled = new Date(scheduledAt);
+  const sameDay =
+    now.getFullYear() === scheduled.getFullYear() &&
+    now.getMonth() === scheduled.getMonth() &&
+    now.getDate() === scheduled.getDate();
+  return !sameDay && scheduled.getTime() - now.getTime() > 60 * 60 * 1000;
 }
 
 export type AppointmentDetailScreenProps = {
   appointmentId: string;
-  onBack: () => void;
+  /** Left out when the calendar stays visible beside this screen. */
+  onBack?: () => void;
   onStartSession: (patientId: string, sessionId: string) => void;
+  /** Open this patient's unfinished note instead of starting a new session. */
+  onResumeDraft?: (patientId: string, sessionId: string) => void;
+  /** Open the time editor for this visit. */
+  onChangeTime?: (appointmentId: string) => void;
 };
 
 export function AppointmentDetailScreen({
   appointmentId,
   onBack,
   onStartSession,
+  onResumeDraft,
+  onChangeTime,
 }: AppointmentDetailScreenProps): React.JSX.Element {
   const detailQuery = useAppointmentDetail(appointmentId);
   const appointment = detailQuery.data;
   const startSessionMutation = useStartSessionFromAppointment();
+  const timelineQuery = usePatientTimeline(appointment?.patientId ?? undefined);
+  const timelineItems = [...(timelineQuery.data?.items ?? [])].sort(
+    (a, b) => new Date(b.sessionDate).getTime() - new Date(a.sessionDate).getTime(),
+  );
+  const unfinishedNote = timelineItems.find(
+    (item) => item.noteStatus === "draft" || item.noteStatus === "reopened",
+  );
+  const lastVisit = timelineItems.find((item) => item.noteStatus === "finalized");
+  const lastVisitSnippet = (lastVisit?.finalNotePreview ?? "")
+    .replace(/^\s*subjective:?/i, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 80);
   const cancelMutation = useCancelAppointment();
   const [isConfirmingCancel, setIsConfirmingCancel] = useState(false);
+  const [cancelError, setCancelError] = useState("");
 
   const isUpcoming = appointment?.status === "upcoming";
-  const startDisabled = appointment ? isMoreThanOneHourAway(appointment.scheduledAt) : false;
+  const startDisabled = appointment ? isTooEarlyToStart(appointment.scheduledAt) : false;
   const startUnavailableReason = startDisabled
-    ? "Start Session becomes available one hour before this visit."
+    ? "Start Session becomes available on the day of this visit."
     : undefined;
 
   async function handleStartSession(): Promise<void> {
@@ -77,7 +90,13 @@ export function AppointmentDetailScreen({
       return;
     }
 
-    await cancelMutation.mutateAsync(appointment.id);
+    setCancelError("");
+    try {
+      await cancelMutation.mutateAsync(appointment.id);
+    } catch {
+      setCancelError("Could not cancel. Check your connection and try again.");
+      return;
+    }
     setIsConfirmingCancel(false);
     await detailQuery.refetch();
   }
@@ -88,8 +107,7 @@ export function AppointmentDetailScreen({
         <MeridianScreenHeader
           title="Appointment"
           subtitle="Review this visit before you start the session."
-          onBack={onBack}
-          backTestID="appointment-detail-back-button"
+          {...(onBack ? { onBack, backTestID: "appointment-detail-back-button" } : {})}
         />
       </View>
 
@@ -116,19 +134,37 @@ export function AppointmentDetailScreen({
                   styles[`pill_${appointment.status}`],
                 ]}
               >
-                <Text style={styles.statusPillText}>{formatAppointmentStatus(appointment.status)}</Text>
+                <Text style={styles.statusPillText}>{appointmentStatusLabel(appointment.status, appointment.scheduledAt)}</Text>
               </View>
             </View>
 
+            {lastVisit ? (
+              <View style={styles.lastVisitBlock} testID="appointment-detail-last-visit">
+                <Text style={styles.metaLabel}>Last visit</Text>
+                <Text style={styles.metaValue} numberOfLines={2}>
+                  {`${formatClinicalDate(lastVisit.sessionDate) ?? ""}${lastVisitSnippet ? `: ${lastVisitSnippet}` : ""}`}
+                </Text>
+              </View>
+            ) : null}
           </View>
         ) : (
           <Text style={styles.loadingText}>Loading appointment...</Text>
         )}
 
+        {unfinishedNote && onResumeDraft && appointment?.patientId ? (
+          <MeridianButton
+            label="Resume draft"
+            variant="primary"
+            onPress={() => onResumeDraft(appointment.patientId as string, unfinishedNote.id)}
+            testID="appointment-detail-resume-draft-button"
+          />
+        ) : null}
+
         {isUpcoming && (
           <View style={styles.startSessionAction}>
             <MeridianButton
               label="Start Session"
+              variant={unfinishedNote ? "secondary" : "primary"}
               accessibilityLabel="Start session"
               {...(startUnavailableReason ? { accessibilityHint: startUnavailableReason } : {})}
               disabled={startDisabled}
@@ -143,12 +179,26 @@ export function AppointmentDetailScreen({
           </View>
         )}
 
+        {isUpcoming && onChangeTime ? (
+          <MeridianButton
+            label="Change time"
+            variant="secondary"
+            onPress={() => onChangeTime(appointmentId)}
+            testID="appointment-detail-change-time-button"
+          />
+        ) : null}
+
         {isUpcoming && (
           isConfirmingCancel ? (
             <View style={styles.cancelConfirmation}>
               <Text style={styles.cancelConfirmationText}>
                 Cancel this appointment?
               </Text>
+              {cancelError ? (
+                <Text style={styles.cancelErrorText} accessibilityLiveRegion="polite" testID="appointment-detail-cancel-error">
+                  {cancelError}
+                </Text>
+              ) : null}
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Confirm cancellation"
@@ -231,6 +281,10 @@ const styles = StyleSheet.create({
   startSessionAction: {
     gap: meridian.spacing.xs,
   },
+  cancelErrorText: {
+    ...typography.body,
+    color: meridian.color.destructive,
+  },
   startSessionUnavailableReason: {
     ...typography.body,
     color: meridian.color.textSubtle,
@@ -251,6 +305,9 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
+  },
+  lastVisitBlock: {
+    gap: meridian.spacing.xs,
   },
   metaLabel: {
     ...typography.label,
@@ -300,6 +357,8 @@ const styles = StyleSheet.create({
   },
   cancelButton: {
     alignItems: "center",
+    justifyContent: "center",
+    minHeight: meridian.touchTarget.hit,
     paddingVertical: meridian.spacing.md,
   },
   cancelButtonText: {
@@ -308,6 +367,8 @@ const styles = StyleSheet.create({
   },
   secondaryButton: {
     alignItems: "center",
+    justifyContent: "center",
+    minHeight: meridian.touchTarget.hit,
     paddingVertical: meridian.spacing.sm,
   },
   secondaryButtonText: {

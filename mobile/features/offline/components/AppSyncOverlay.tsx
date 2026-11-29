@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { appointmentsApi } from "../../appointments/api/appointmentsApi";
@@ -53,7 +53,36 @@ export function AppSyncOverlay(): React.JSX.Element {
     }),
     [queryClient],
   );
-  const { state: syncState } = useSyncStatus(syncApis);
+  const { state: syncState, triggerReplay } = useSyncStatus(syncApis);
 
-  return <SyncOverlay syncState={syncState} />;
+  // Back online: refresh whatever tab is open, and say when queued changes went through.
+  const [sentCount, setSentCount] = useState(0);
+  const previousPending = useRef(syncState.pendingCount);
+  const previousOnline = useRef(syncState.isOnline);
+  useEffect(() => {
+    if (syncState.isOnline && !previousOnline.current) {
+      void queryClient.invalidateQueries();
+    }
+    previousOnline.current = syncState.isOnline;
+  }, [syncState.isOnline, queryClient]);
+  useEffect(() => {
+    if (previousPending.current > 0 && syncState.pendingCount === 0 && syncState.status === "idle") {
+      setSentCount(previousPending.current);
+      void queryClient.invalidateQueries();
+      const timer = setTimeout(() => setSentCount(0), 5000);
+      previousPending.current = 0;
+      return () => clearTimeout(timer);
+    }
+    previousPending.current = syncState.pendingCount;
+    return undefined;
+  }, [syncState.pendingCount, syncState.status, queryClient]);
+
+  return (
+    <SyncOverlay
+      syncState={syncState}
+      isOnline={syncState.isOnline}
+      sentCount={sentCount}
+      onRetry={() => void triggerReplay()}
+    />
+  );
 }

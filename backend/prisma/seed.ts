@@ -27,6 +27,11 @@ const databaseUrl =
 
 function assertLocalDatabase(url: string): void {
   const host = new URL(url).hostname;
+  // A remote host (e.g. a throwaway DSQL test cluster) must be named exactly.
+  const allowedRemoteHost = process.env.SEED_ALLOW_REMOTE_HOST?.trim();
+  if (allowedRemoteHost && allowedRemoteHost === host) {
+    return;
+  }
   if (!["localhost", "127.0.0.1", "::1", "db"].includes(host)) {
     throw new Error(`Refusing to seed non-local database host "${host}".`);
   }

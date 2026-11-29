@@ -148,7 +148,7 @@ describe("calendar screen", () => {
     const text = collectText(renderer.toJSON());
 
     expect(text).toContain("Calendar");
-    expect(text).toContain("Thu, Apr 30");
+    expect(text).toContain("Thu, 30 Apr");
     expect(text).toContain("2 visits");
     expect(text).not.toContain("Clinical Calendar");
     expect(text).not.toContain("Weekly agenda");
@@ -169,7 +169,7 @@ describe("calendar screen", () => {
       });
     expect(
       renderer.root.findAllByProps({ accessibilityRole: "header" }).map((node) => node.props.children),
-    ).toEqual(expect.arrayContaining(["Calendar", "Thu, Apr 30"]));
+    ).toEqual(expect.arrayContaining(["Calendar", "Thu, 30 Apr"]));
   });
 
   it("navigates days, opens the native date picker, and selects the picked local date", async () => {
@@ -323,7 +323,19 @@ describe("calendar screen", () => {
     const emptyText = collectText(emptyRenderer.toJSON());
     expect(emptyText).toContain("0 visits");
     expect(emptyText).toContain("No visits scheduled");
-    expect(emptyText).toContain("Use + Add to schedule a visit for this day.");
+    expect(emptyText).toContain("Nothing is booked for this day yet.");
+  });
+
+  it("offers Schedule a visit in the empty day and a floating Add button", async () => {
+    appointmentHookState.dayQuery.data.items = [];
+    const onNewAppointment = vi.fn();
+    const renderer = await renderCalendar({ onNewAppointment });
+
+    await act(async () => {
+      renderer.root.findByProps({ testID: "calendar-empty-schedule-button" }).props.onPress();
+      renderer.root.findByProps({ testID: "calendar-fab-add-button" }).props.onPress();
+    });
+    expect(onNewAppointment).toHaveBeenCalledTimes(2);
   });
 
   it("renders flat semantic appointment rows with one button per appointment", async () => {
@@ -362,10 +374,15 @@ describe("calendar screen", () => {
     expect(onOpenAppointment).toHaveBeenCalledWith("missed");
   });
 
-  it("opens the new appointment flow from the floating add button", async () => {
+  it("opens the new appointment flow from the header Add action", async () => {
     const onNewAppointment = vi.fn();
     const renderer = await renderCalendar({ onNewAppointment });
-    const addButton = renderer.root.findByProps({ testID: "calendar-add-appointment-button" });
+    // A header action like Patients' Add, not a floating button over the agenda (DESIGN.md).
+    const addButton = renderer.root.find(
+      (node) =>
+        node.props.testID === "calendar-add-appointment-button" &&
+        node.props.accessibilityRole === "button",
+    );
 
     expect(addButton.props).toMatchObject({
       accessibilityRole: "button",
@@ -378,5 +395,25 @@ describe("calendar screen", () => {
     });
 
     expect(onNewAppointment).toHaveBeenCalledTimes(1);
+  });
+
+  it("jumps to the day of a visit that was just booked", async () => {
+    const renderer = await renderCalendar();
+    await act(async () => {
+      renderer.update(
+        <CalendarScreen
+          onOpenAppointment={() => undefined}
+          onNewAppointment={() => undefined}
+          focusDate="2026-05-06T10:00:00+05:30"
+        />,
+      );
+      await Promise.resolve();
+    });
+
+    expect(useAppointmentDay).toHaveBeenLastCalledWith(
+      "2026-05-06",
+      expect.any(String),
+      expect.anything(),
+    );
   });
 });

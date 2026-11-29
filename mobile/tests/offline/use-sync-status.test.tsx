@@ -10,9 +10,11 @@ import {
 } from "../../features/offline/hooks/useSyncStatus";
 import {
   clearQueue,
+  getQueuedChanges,
   saveQueuedChange,
 } from "../../features/offline/storage/queueStore";
 import { resetSyncState } from "../../features/offline/services/syncService";
+import { setConnectivityState } from "../../features/offline/services/connectivity";
 
 vi.mock("../../features/auth/providers/AuthProvider.js", () => ({
   useAuth: vi.fn(),
@@ -86,10 +88,13 @@ describe("useSyncStatus", () => {
     vi.mocked(useAuth).mockReturnValue(authState);
     clearQueue();
     resetSyncState();
+    // Offline, so queued items stay pending instead of syncing on mount.
+    setConnectivityState(false);
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
+    setConnectivityState(true);
   });
 
   it("returns pendingCount=0 when queue is empty", async () => {
@@ -120,6 +125,66 @@ describe("useSyncStatus", () => {
     await hook.flush();
 
     expect(hook.current.state.pendingCount).toBe(1);
+
+    await hook.cleanup();
+  });
+});
+
+describe("useSyncStatus replay", () => {
+  const noteEdit = {
+    id: "queued-edit-1",
+    type: "noteEdit" as const,
+    sessionId: "session-1",
+    patientId: "patient-1",
+    sections: { subjective: "Edited offline", objective: "", assessment: "", plan: "" },
+    timestamp: 1,
+  };
+
+  beforeEach(() => {
+    vi.mocked(useAuth).mockReturnValue(authState);
+    clearQueue();
+    resetSyncState();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("syncs edits already queued when the app opens online", async () => {
+    saveQueuedChange(noteEdit);
+    const saveManualNote = vi.fn(async () => ({}));
+
+    const hook = await renderHook(() => useSyncStatus({ saveManualNote }));
+    await hook.flush();
+    await hook.flush();
+
+    expect(saveManualNote).toHaveBeenCalledTimes(1);
+    expect(getQueuedChanges()).toHaveLength(0);
+
+    await hook.cleanup();
+  });
+
+  it("tries again after a failed sync, as its message promises", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    saveQueuedChange(noteEdit);
+    const saveManualNote = vi.fn(async () => {
+      throw new Error("HTTP 503");
+    });
+
+    const hook = await renderHook(() => useSyncStatus({ saveManualNote }));
+    // The first attempt and its three backoff retries (5 s, 15 s, 45 s).
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(70_000);
+    });
+    expect(saveManualNote).toHaveBeenCalledTimes(4);
+
+    saveManualNote.mockResolvedValue({});
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(31_000);
+    });
+
+    expect(getQueuedChanges()).toHaveLength(0);
 
     await hook.cleanup();
   });

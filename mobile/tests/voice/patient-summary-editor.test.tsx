@@ -114,7 +114,7 @@ describe("ManualSoapComposerScreen patient summary", () => {
 
     await act(async () => {
       renderer = TestRenderer.create(
-        <ManualSoapComposerScreen initialPatientId="patient-1" initialSessionId="session-1" />,
+        <ManualSoapComposerScreen initialPatientId="patient-1" initialSessionId="session-1" initialTranscriptText="Recap." />,
       );
       await Promise.resolve();
     });
@@ -167,7 +167,7 @@ describe("ManualSoapComposerScreen patient summary", () => {
 
     await act(async () => {
       renderer = TestRenderer.create(
-        <ManualSoapComposerScreen initialPatientId="patient-1" initialSessionId="session-1" />,
+        <ManualSoapComposerScreen initialPatientId="patient-1" initialSessionId="session-1" initialTranscriptText="Recap." />,
       );
       await Promise.resolve();
     });
@@ -187,6 +187,6 @@ describe("ManualSoapComposerScreen patient summary", () => {
       await Promise.resolve();
     });
 
-    expect(text(root)).toContain("Could not generate summary. Try again.");
+    expect(text(root)).toContain("Could not reach the AI service. You can type the summary and finalize.");
   });
 });

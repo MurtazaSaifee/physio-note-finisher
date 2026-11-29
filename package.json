@@ -4,19 +4,19 @@
   "private": true,
   "main": "mobile/index.js",
   "dependencies": {
-    "expo-asset": "~55.0.18",
-    "expo-status-bar": "~55.0.6",
-    "react": "19.2.0",
-    "react-native": "0.83.10",
-    "react-native-svg": "15.15.3"
+    "expo-asset": "~58.0.21",
+    "expo-status-bar": "~58.0.5",
+    "react": "19.3.0",
+    "react-native": "0.88.1",
+    "react-native-svg": "15.16.0"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
-    "@types/react": "~19.2.10",
+    "@types/react": "~19.3.3",
     "eslint": "^9.39.5",
     "eslint-plugin-react-hooks": "^5.2.0",
     "globals": "^17.14.0",
-    "react-test-renderer": "19.2.0",
+    "react-test-renderer": "19.3.0",
     "typescript-eslint": "^8.74.0",
     "vitest": "^4.1.12"
   },
@@ -43,7 +43,7 @@
     "doctor": "node scripts/local-doctor.cjs all",
     "doctor:prisma": "node scripts/local-doctor.cjs prisma",
     "doctor:android": "node scripts/local-doctor.cjs android",
-    "e2e:android:local": "maestro test -e APP_ID=${APP_ID:-com.murtazasaifee.physionotefinisher.debug} -e LOGIN_EMAIL=${LOGIN_EMAIL:-clinician@example.com} -e LOGIN_PASSWORD=${LOGIN_PASSWORD:-password123} mobile/.maestro/local/regression.yml",
+    "e2e:android:local": "maestro test -e APP_ID=${APP_ID:-com.murtazasaifee.physionotefinisher.debug} -e LOGIN_EMAIL=${LOGIN_EMAIL:-clinician@example.com} -e LOGIN_PASSWORD=${LOGIN_PASSWORD:-password123} -e API_URL=${API_URL:-http://localhost:3000} mobile/.maestro/local/regression.yml",
     "audit:gate": "node scripts/audit-gate.cjs",
     "api:tour": "bash scripts/api-tour.sh"
   },

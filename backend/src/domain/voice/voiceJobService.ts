@@ -36,6 +36,17 @@ export interface VoiceJobStore {
   findByUploadId(clinicId: string, uploadId: string): Promise<VoiceJobRecord | undefined>;
   save(record: VoiceJobRecord): Promise<void>;
   findAll(): Promise<VoiceJobRecord[]>;
+  /**
+   * Jobs in one clinic created before `createdBefore` that retention has not
+   * cleaned yet, oldest first, at most `limit`.
+   */
+  findRetentionCandidates(input: {
+    clinicId: string;
+    createdBefore: Date;
+    limit: number;
+  }): Promise<VoiceJobRecord[]>;
+  /** Ids of clinics that have voice jobs, in id order, one page at a time. */
+  listClinicIds(input: { afterClinicId?: string | undefined; limit: number }): Promise<string[]>;
   clear(): Promise<void>;
 }
 
@@ -205,6 +216,33 @@ export class InMemoryVoiceJobStore implements VoiceJobStore {
     return Array.from(this.jobs.values());
   }
 
+  async findRetentionCandidates(input: {
+    clinicId: string;
+    createdBefore: Date;
+    limit: number;
+  }): Promise<VoiceJobRecord[]> {
+    return Array.from(this.jobs.values())
+      .filter(
+        (job) =>
+          job.clinicId === input.clinicId &&
+          !job.audioDeletedAt &&
+          new Date(job.createdAt) < input.createdBefore,
+      )
+      .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime())
+      .slice(0, input.limit);
+  }
+
+  async listClinicIds(input: {
+    afterClinicId?: string | undefined;
+    limit: number;
+  }): Promise<string[]> {
+    const after = input.afterClinicId;
+    return Array.from(new Set(Array.from(this.jobs.values(), (job) => job.clinicId)))
+      .filter((clinicId) => after === undefined || clinicId > after)
+      .sort()
+      .slice(0, input.limit);
+  }
+
   async clear(): Promise<void> {
     this.jobs.clear();
   }
@@ -252,6 +290,45 @@ export class PrismaVoiceJobStore implements VoiceJobStore {
   async findAll(): Promise<VoiceJobRecord[]> {
     const rows = await this.prisma.voiceJob.findMany();
     return rows.map(prismaToRecord);
+  }
+
+  async findRetentionCandidates(input: {
+    clinicId: string;
+    createdBefore: Date;
+    limit: number;
+  }): Promise<VoiceJobRecord[]> {
+    // The table has no "audio deleted" column: a cleaned job is one whose
+    // audio pointer, transcript and drafts are all null. Served by the
+    // (clinicId, createdAt) index.
+    const rows = await this.prisma.voiceJob.findMany({
+      where: {
+        clinicId: input.clinicId,
+        createdAt: { lt: input.createdBefore },
+        OR: [
+          { storageKey: { not: null } },
+          { audioUrl: { not: null } },
+          { transcriptText: { not: null } },
+          { soapDraft: { not: null } },
+          { patientSummary: { not: null } },
+        ],
+      },
+      orderBy: { createdAt: "asc" },
+      take: input.limit,
+    });
+    return rows.map(prismaToRecord);
+  }
+
+  async listClinicIds(input: {
+    afterClinicId?: string | undefined;
+    limit: number;
+  }): Promise<string[]> {
+    const groups = await this.prisma.voiceJob.groupBy({
+      by: ["clinicId"],
+      ...(input.afterClinicId ? { where: { clinicId: { gt: input.afterClinicId } } } : {}),
+      orderBy: { clinicId: "asc" },
+      take: input.limit,
+    });
+    return groups.map((group) => group.clinicId);
   }
 
   async clear(): Promise<void> {

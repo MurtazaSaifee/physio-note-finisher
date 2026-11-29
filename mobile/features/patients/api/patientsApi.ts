@@ -27,14 +27,14 @@ type JsonResponse = {
 type RequestTransport = (
   input: string,
   init: {
-    method: "GET" | "POST" | "PATCH";
+    method: "GET" | "POST" | "PATCH" | "DELETE";
     headers: Record<string, string>;
     body?: string;
   },
 ) => Promise<JsonResponse>;
 
 type ProtectedRequestInit = {
-  method: "GET" | "POST" | "PATCH";
+  method: "GET" | "POST" | "PATCH" | "DELETE";
   path: string;
   accessToken: string;
   body?: unknown;
@@ -387,6 +387,12 @@ export type PatientsApi = {
     patientId: string,
     archived: boolean,
   ): Promise<PatientRecord>;
+  /** Permanent; the server requires the patient to be archived and the name repeated. */
+  erasePatient(
+    accessToken: string,
+    patientId: string,
+    confirmFullName: string,
+  ): Promise<void>;
   getPatientProfile(
     accessToken: string,
     patientId: string,
@@ -473,6 +479,17 @@ export function createPatientsApi(
       });
 
       return normalizeEnvelope(payload, "archivePatient", normalizePatientRecord);
+    },
+
+    async erasePatient(accessToken, patientId, confirmFullName) {
+      const payload = await requestProtectedJson(transport, resolvedBaseUrl, {
+        method: "DELETE",
+        path: `/api/v1/patients/${patientId}`,
+        accessToken,
+        body: { confirmFullName },
+      });
+
+      requireSuccessEnvelope(payload, "erasePatient");
     },
 
     async getPatientProfile(accessToken, patientId) {

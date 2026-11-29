@@ -19,11 +19,8 @@ import type {
   SttProvider,
 } from "../domain/voice/providers/providerTypes.js";
 import { ProviderError } from "../domain/voice/providers/providerErrors.js";
-import {
-  requireQueueUrl,
-  sendPointerMessage,
-  VOICE_QUEUE,
-} from "../infrastructure/sqs/sqsQueues.js";
+import { createSqsJobSender, type JobSender } from "../infrastructure/jobs/jobDispatch.js";
+import { VOICE_QUEUE } from "../infrastructure/sqs/sqsQueues.js";
 import { createLogger } from "../observability/logger.js";
 
 const logger = createLogger({ component: "voiceWorker" });
@@ -84,15 +81,19 @@ function getStageJobId(data: unknown, fallback?: string): string {
   throw new Error("jobId is required for SQS stage queue messages");
 }
 
-export function createSqsStageQueue(queueUrl = VOICE_QUEUE): StageQueue {
+/** A stage queue that hands each stage to `send` (SQS or the worker Lambda). */
+export function createDispatchingStageQueue(send: JobSender): StageQueue {
   return {
     async add(name, data, opts) {
-      const targetQueueUrl = requireQueueUrl(queueUrl, "SQS_VOICE_QUEUE_URL");
       const jobId = getStageJobId(data, opts?.jobId);
-      const result = await sendPointerMessage(targetQueueUrl, { jobType: name, jobId });
+      const result = await send({ jobType: name, jobId });
       return { id: result.id ?? jobId };
     },
   };
+}
+
+export function createSqsStageQueue(queueUrl = VOICE_QUEUE): StageQueue {
+  return createDispatchingStageQueue(createSqsJobSender(queueUrl, "SQS_VOICE_QUEUE_URL"));
 }
 
 export function createInMemoryStageQueue(): StageQueue {

@@ -3,9 +3,9 @@
 **Speak a 30-second recap after a physio visit. Get an editable SOAP note, a
 plain-language summary for the patient, and a PDF, before the next patient walks in.**
 
-An Android app and API for solo physiotherapists and small clinics, built end to end:
-React Native + Expo, Fastify, PostgreSQL, a staged voice-to-note pipeline, and an
-AWS deployment. This repo runs locally with **zero API keys**.
+An Android app (phone and tablet) and API for solo physiotherapists and small
+clinics, built end to end: React Native + Expo, Fastify, PostgreSQL, a staged
+voice-to-note pipeline, and a serverless AWS deployment. This repo runs locally with **zero API keys**.
 
 [![13-second highlight reel using synthetic data](docs/demo/physio-note-finisher-preview.gif)](https://www.youtube.com/watch?v=t8U_YSuLnHM)
 
@@ -38,6 +38,13 @@ clinical record. This app is built around three rules:
 | <img src="docs/screenshots/07-final-review.png" width="240" alt="Final review with patient summary"> | <img src="docs/screenshots/08-export.png" width="240" alt="Export the note as PDF or share the summary"> | <img src="docs/screenshots/09-calendar.png" width="240" alt="Calendar of upcoming visits"> |
 | Final review and patient summary | Export PDF or share the summary | Calendar and appointments |
 
+On a tablet the app switches to a navigation rail and list-detail panes:
+
+| | |
+| :---: | :---: |
+| <img src="docs/screenshots/tablet-after/02-patient-list-landscape.png" width="400" alt="Tablet: patient list beside the detail pane"> | <img src="docs/screenshots/tablet-after/04-soap-note-landscape.png" width="400" alt="Tablet: SOAP note review in landscape"> |
+| Patient list and detail side by side | SOAP review in landscape |
+
 All data shown is synthetic seed data.
 
 ## Engineering highlights
@@ -46,7 +53,7 @@ All data shown is synthetic seed data.
   active patient consent record first
   ([`requirePatientAiConsent.ts`](backend/src/api/middleware/requirePatientAiConsent.ts)).
 - **Staged, idempotent voice pipeline.** Upload → transcription → drafts as
-  retryable stages. Inline in local mode, SQS plus a separate worker in the cloud,
+  retryable stages. Inline in local mode, a separate worker function in the cloud,
   same code path ([`server.ts`](backend/src/server.ts),
   [`voiceWorker.ts`](backend/src/workers/voiceWorker.ts)).
 - **Pluggable providers.** Sarvam STT and LLM in production, deterministic demo
@@ -63,10 +70,21 @@ All data shown is synthetic seed data.
 - **Encrypted offline queue.** Notes written without signal are kept in SecureStore
   and replayed on reconnect, with a capped dead-letter list
   ([`queueStore.ts`](mobile/features/offline/storage/queueStore.ts)).
+- **Safer AI drafts.** A red flag (suspected DVT, fracture, myelopathy) puts an
+  urgent screen and referral first in the plan; dictated exam findings are kept
+  as results; patient summaries never claim an exam that wasn't recorded; and a
+  note can't be finalized while AI exam blanks remain. Checked against 37
+  synthetic eval cases.
+- **Abuse and cost limits.** Per-IP throttles on every sensitive route, plus
+  database-backed daily AI quotas, failed sign-in limits per account and email
+  limits that hold across every server copy
+  ([`usageLimits.ts`](backend/src/domain/limits/usageLimits.ts)).
+- **Right to erasure.** A clinician can permanently delete a patient, including
+  their recordings and files, on request.
 - **Redacting logger.** Tokens, patient identifiers, clinical text and storage URLs
   are stripped before anything is logged
   ([`logger.ts`](backend/src/observability/logger.ts)).
-- **About 920 tests, plus six device flows.** Vitest across all three workspaces,
+- **About 1,100 tests, plus eight device flows.** Vitest across all three workspaces,
   Maestro on an Android emulator, CI against a real Postgres
   ([testing](docs/testing.md)).
 
@@ -75,24 +93,26 @@ All data shown is synthetic seed data.
 ```mermaid
 flowchart LR
   App["Android app<br/>React Native + Expo"] -->|"JWT + clinic id"| API["Fastify API"]
-  API --> DB[("PostgreSQL")]
+  API --> DB[("Database<br/>Aurora DSQL · PostgreSQL")]
   API --> Store["Storage<br/>S3 · filesystem"]
-  API --> Queue["Stage queue<br/>SQS + worker · inline"]
+  API --> Queue["Stage jobs<br/>worker function · inline"]
   Queue --> AI["STT + LLM<br/>Sarvam · demo providers"]
   API --> Mail["Email OTP<br/>SES · console"]
 ```
 
 Local mode uses the right-hand option of each pair, so the whole system runs on a
-laptop. In production it ran on AWS: EC2 behind Caddy, PostgreSQL, S3, SQS, SES,
-SSM Parameter Store and CloudWatch, provisioned with Terraform. Details in
+laptop. In the cloud it runs serverless on AWS: API Gateway in front of two Lambda
+functions (API and worker), Aurora DSQL, S3, SES, SSM Parameter Store, CloudWatch,
+CloudTrail and AWS Backup, provisioned with Terraform. Deploys run migrations
+first, then ship the code, smoke-test it and roll back automatically on failure. Details in
 [docs/architecture.md](docs/architecture.md).
 
 | Layer | Choice | Why |
 | --- | --- | --- |
-| Mobile | React Native, Expo SDK 55, TypeScript | One codebase, Android first, iOS later without a rewrite |
+| Mobile | React Native 0.88, Expo SDK 58, TypeScript 6 | One codebase, Android first, iOS later without a rewrite |
 | State and forms | TanStack Query, React Hook Form, Zod | Server-state caching and retries; one schema for validation |
-| API | Fastify 5 | Fast, typed, plugin model for auth and rate limits |
-| Data | PostgreSQL 16, Prisma 7 | Relational clinical records with reviewed migrations |
+| API | Fastify 5 on Node 22 | Fast, typed, plugin model for auth and rate limits |
+| Data | PostgreSQL 16 locally, Aurora DSQL in the cloud, Prisma 7 | Relational clinical records with reviewed, forward-only migrations |
 | Contracts | Shared Zod schemas | API and app can't drift apart silently |
 | Speech and drafting | Sarvam (Saaras STT, LLM) | Indian English and code-switched speech |
 | Testing | Vitest, React Native Testing Library, Maestro | Fast unit/route tests plus real device flows |
@@ -113,7 +133,7 @@ a 403. See [docs/api-tour.md](docs/api-tour.md).
 ### Option B: The full app on an Android emulator
 
 Prerequisites: Node 22 (see `.nvmrc`), Docker, Android Studio with an emulator, and
-JDK 17 or 21 for the Android build.
+JDK 21 for the Android build.
 
 ```bash
 npm ci

@@ -6,15 +6,27 @@ import {
   Mic,
 } from "lucide-react-native";
 
-import { usePatientProfile } from "../../patients/hooks/usePatients";
-import { useConditionTemplates } from "../../notes/hooks/useNotes";
+import { usePatientProfile, usePatientTimeline } from "../../patients/hooks/usePatients";
+import { useConditionTemplates, useManualNote } from "../../notes/hooks/useNotes";
+import { formatClinicalDate, formatClinicalDateTime } from "../../ui/formatClinicalDate";
+import { MeridianButton } from "../../ui/meridian/primitives";
 import { MeridianScreenHeader } from "../../ui/meridian/ScreenHeader";
 import { meridian } from "../../ui/meridian/tokens";
 import { typography } from "../../ui/meridian/typography";
 
+/** What a new note copies from the patient's last finalized visit. */
+export type LastVisitSeed = {
+  sessionId: string;
+  sessionDate: string;
+  plan: string;
+  assessment: string;
+};
+
 type StartSessionScreenProps = {
   patientId?: string;
   onBack: () => void;
+  onResumeDraft?: (patientId: string, sessionId: string) => void;
+  onStartFromLastVisit?: (patientId: string, seed: LastVisitSeed) => void;
   onStartBlank: (patientId: string) => void;
   onStartManual: (patientId: string) => void;
   onUseTemplate: (patientId: string, templateKey: string) => void;
@@ -26,11 +38,7 @@ function formatDob(value?: string | null): string {
     return "DOB not on file";
   }
 
-  return `DOB: ${new Date(value).toLocaleDateString("en-US", {
-    month: "2-digit",
-    day: "2-digit",
-    year: "numeric",
-  })}`;
+  return `DOB: ${formatClinicalDate(value) ?? "not on file"}`;
 }
 
 function TemplateStripCard({
@@ -66,6 +74,8 @@ function TemplateStripCard({
 export function StartSessionScreen({
   patientId,
   onBack,
+  onResumeDraft,
+  onStartFromLastVisit,
   onStartBlank,
   onStartManual,
   onUseTemplate,
@@ -74,6 +84,16 @@ export function StartSessionScreen({
   const normalizedPatientId = patientId?.trim() ?? "";
   const profileQuery = usePatientProfile(normalizedPatientId);
   const profile = profileQuery.data;
+  const timelineQuery = usePatientTimeline(normalizedPatientId);
+  const unfinishedNote = timelineQuery.data?.items.find(
+    (item) => item.noteStatus === "draft" || item.noteStatus === "reopened",
+  );
+  const lastVisit = [...(timelineQuery.data?.items ?? [])]
+    .filter((item) => item.noteStatus === "finalized")
+    .sort((a, b) => new Date(b.sessionDate).getTime() - new Date(a.sessionDate).getTime())[0];
+  const lastNoteQuery = useManualNote(normalizedPatientId, lastVisit?.id ?? "");
+  const lastAssessment = lastNoteQuery.data?.sections?.assessment?.trim() ?? "";
+  const lastPlan = lastNoteQuery.data?.sections?.plan?.trim() ?? "";
   const templateQuery = useConditionTemplates({ patientId: normalizedPatientId });
   const templates =
     templateQuery.data?.suggestedTemplates?.length
@@ -139,6 +159,42 @@ export function StartSessionScreen({
         </View>
       </View>
 
+      {unfinishedNote && onResumeDraft ? (
+        <MeridianButton
+          label={`Resume draft (started ${formatClinicalDateTime(unfinishedNote.sessionDate) ?? "earlier"})`}
+          variant="primary"
+          onPress={() => onResumeDraft(normalizedPatientId, unfinishedNote.id)}
+          testID="start-session-resume-draft-button"
+        />
+      ) : null}
+
+      {lastVisit && onStartFromLastVisit ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Start from last visit, ${formatClinicalDate(lastVisit.sessionDate) ?? ""}`}
+          testID="start-session-from-last-visit-button"
+          onPress={() =>
+            onStartFromLastVisit(normalizedPatientId, {
+              sessionId: lastVisit.id,
+              sessionDate: lastVisit.sessionDate,
+              plan: lastPlan,
+              assessment: lastAssessment,
+            })
+          }
+          style={({ pressed }) => [styles.secondaryAction, pressed && styles.pressed]}
+        >
+          <View style={styles.secondaryCopy}>
+            <Text style={styles.secondaryTitle}>
+              {`Start from last visit (${formatClinicalDate(lastVisit.sessionDate) ?? ""})`}
+            </Text>
+            <Text style={styles.secondaryDescription} numberOfLines={2} testID="start-session-last-plan-preview">
+              {lastPlan ? `Plan: ${lastPlan}` : "Copies the last Assessment and Plan into a new note."}
+            </Text>
+          </View>
+          <ChevronRight color={meridian.color.primary} size={24} />
+        </Pressable>
+      ) : null}
+
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="Voice recap"
@@ -169,7 +225,9 @@ export function StartSessionScreen({
         style={({ pressed }) => [styles.secondaryAction, pressed && styles.pressed]}
       >
         <View style={styles.secondaryCopy}>
-          <Text style={styles.secondaryTitle}>Write manually</Text>
+          <Text style={styles.secondaryTitle}>
+            {unfinishedNote ? "Start a new note instead" : "Write manually"}
+          </Text>
           <Text style={styles.secondaryDescription}>
             Start the editable SOAP note without recording audio.
           </Text>

@@ -50,6 +50,8 @@ export interface CopyForwardScaffold {
   sourceSessionId: string;
   selectedSections: CopyForwardSection[];
   priorPlan: string | null;
+  /** Set when starting from the last finalized note; the server scaffold does not send it. */
+  priorAssessment?: string | null;
   carryForwardContext: string | null;
   sourceSessionDate: string;
 }

@@ -6,6 +6,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const reactNativeMocks = vi.hoisted(() => ({
   hardwareBackHandler: null as null | (() => boolean),
   hardwareBackHandlers: [] as Array<() => boolean>,
+  // Phone by default; the tablet tests widen it.
+  windowWidth: 411,
 }));
 
 type ShellDestination = "calendar" | "patients" | "profile";
@@ -13,9 +15,14 @@ type ShellDestination = "calendar" | "patients" | "profile";
 const shellHarness = vi.hoisted(() => ({
   currentDestination: undefined as ShellDestination | undefined,
   onNavigate: undefined as ((key: ShellDestination) => void) | undefined,
+  navPlacement: undefined as "bottom" | "rail" | undefined,
+  showBottomNav: undefined as boolean | undefined,
+  patientListProps: undefined as undefined | { isActive?: boolean; selectedPatientId?: string },
+  calendarProps: undefined as undefined | { isActive?: boolean; selectedAppointmentId?: string },
 }));
 
 vi.mock("react-native", () => ({
+  useWindowDimensions: () => ({ width: reactNativeMocks.windowWidth, height: 914 }),
   View: "View",
   Text: "Text",
   TextInput: "TextInput",
@@ -255,10 +262,12 @@ vi.mock("../../features/patients/hooks/usePatients.js", () => ({
   usePatientList: vi.fn(() => hooks.patientList),
   useCreatePatient: vi.fn(() => hooks.createPatient),
   usePatientProfile: vi.fn(() => hooks.patientProfile),
+  usePatientTimeline: vi.fn(() => ({ data: { patientId: "patient-1", items: [] } })),
 }));
 
 vi.mock("../../features/notes/hooks/useNotes.js", () => ({
   useConditionTemplates: vi.fn(() => hooks.templateQuery),
+  useManualNote: vi.fn(() => ({ data: undefined })),
 }));
 
 vi.mock("../../features/auth/providers/AuthProvider", () => ({
@@ -297,13 +306,19 @@ vi.mock("../../features/ui/meridian/shell", () => ({
     children,
     currentDestination,
     onNavigate,
+    navPlacement,
+    showBottomNav,
   }: {
     children: React.ReactNode;
     currentDestination: "calendar" | "patients" | "profile";
     onNavigate: (key: "calendar" | "patients" | "profile") => void;
+    navPlacement?: "bottom" | "rail";
+    showBottomNav?: boolean;
   }) => {
     shellHarness.currentDestination = currentDestination;
     shellHarness.onNavigate = onNavigate;
+    shellHarness.navPlacement = navPlacement;
+    shellHarness.showBottomNav = showBottomNav;
     return <View>{children}</View>;
   },
 }));
@@ -311,9 +326,14 @@ vi.mock("../../features/ui/meridian/shell", () => ({
 vi.mock("../../features/patients/screens/PatientListScreen", () => ({
   PatientListScreen: ({
     onOpenPatient,
+    ...props
   }: {
     onOpenPatient: (patientId: string) => void;
-  }) => (
+    isActive?: boolean;
+    selectedPatientId?: string;
+  }) => {
+    shellHarness.patientListProps = props;
+    return (
     <View>
       <Text>Patient List</Text>
       <Pressable
@@ -323,7 +343,8 @@ vi.mock("../../features/patients/screens/PatientListScreen", () => ({
         <Text>Open patient</Text>
       </Pressable>
     </View>
-  ),
+    );
+  },
 }));
 
 vi.mock("../../features/patients/screens/PatientProfileScreen", () => ({
@@ -365,38 +386,10 @@ vi.mock("../../features/patients/screens/PatientProfileScreen", () => ({
   ),
 }));
 
-vi.mock("../../features/patients/screens/PriorSessionScreen", () => ({
-  PriorSessionScreen: ({
-    onScaffoldReady,
-  }: {
-    onScaffoldReady: () => void;
-  }) => (
-    <View>
-      <Text>Prior Session</Text>
-      <Pressable accessibilityLabel="open-note-from-prior" onPress={onScaffoldReady}>
-        <Text>Open note</Text>
-      </Pressable>
-    </View>
-  ),
-}));
-
-vi.mock("../../features/dashboard/screens/DashboardScreen", () => ({
-  DashboardScreen: ({
-    onOpenSession,
-  }: {
-    onOpenSession: (patientId: string, sessionId: string) => void;
-  }) => (
-    <Pressable
-      testID="dashboard-open-session-button"
-      onPress={() => onOpenSession("patient-1", "session-from-dashboard")}
-    >
-      <Text>Open session</Text>
-    </Pressable>
-  ),
-}));
-
 vi.mock("../../features/appointments/screens/CalendarScreen", () => ({
-  CalendarScreen: ({ onOpenAppointment, onNewAppointment }: { onOpenAppointment: (appointmentId: string) => void; onNewAppointment: () => void }) => (
+  CalendarScreen: ({ onOpenAppointment, onNewAppointment, ...props }: { onOpenAppointment: (appointmentId: string) => void; onNewAppointment: () => void; isActive?: boolean; selectedAppointmentId?: string }) => {
+    shellHarness.calendarProps = props;
+    return (
     <View>
       <Text>Calendar</Text>
       <Pressable testID="calendar-open-appointment-button" onPress={() => onOpenAppointment("appointment-1")}>
@@ -406,16 +399,19 @@ vi.mock("../../features/appointments/screens/CalendarScreen", () => ({
         <Text>New appointment</Text>
       </Pressable>
     </View>
-  ),
+    );
+  },
 }));
 
 vi.mock("../../features/appointments/screens/AppointmentDetailScreen", () => ({
-  AppointmentDetailScreen: ({ onBack, onStartSession }: { onBack: () => void; onStartSession: (patientId: string, sessionId: string) => void }) => (
+  AppointmentDetailScreen: ({ onBack, onStartSession }: { onBack?: () => void; onStartSession: (patientId: string, sessionId: string) => void }) => (
     <View>
       <Text>Appointment detail</Text>
-      <Pressable testID="appointment-detail-back-button" onPress={onBack}>
-        <Text>Back</Text>
-      </Pressable>
+      {onBack ? (
+        <Pressable testID="appointment-detail-back-button" onPress={onBack}>
+          <Text>Back</Text>
+        </Pressable>
+      ) : null}
       <Pressable testID="appointment-detail-start-session-button" onPress={() => onStartSession("patient-1", "session-from-appointment")}>
         <Text>Start Session</Text>
       </Pressable>
@@ -627,7 +623,6 @@ vi.mock("../../features/settings/api/useGetProfile", () => ({
   })),
 }));
 
-import { SelectPatientScreen } from "../../features/intake/screens/SelectPatientScreen";
 import { StartSessionScreen } from "../../features/intake/screens/StartSessionScreen";
 
 async function render(element: React.ReactElement) {
@@ -670,15 +665,6 @@ function collectText(
     .join(" ");
 }
 
-function indexOfOrFail(text: string, token: string): number {
-  const index = text.indexOf(token);
-  if (index < 0) {
-    throw new Error(`Expected token "${token}" in rendered output.`);
-  }
-
-  return index;
-}
-
 function dispatchHardwareBack(): boolean {
   for (const handler of [...reactNativeMocks.hardwareBackHandlers].reverse()) {
     if (handler()) {
@@ -690,6 +676,7 @@ function dispatchHardwareBack(): boolean {
 
 afterEach(() => {
   vi.clearAllMocks();
+  reactNativeMocks.windowWidth = 411;
   hooks.lastComposerProps = null;
   hooks.composerHardwareBackCalls = 0;
   reactNativeMocks.hardwareBackHandler = null;
@@ -707,119 +694,6 @@ function navigateThroughShell(destination: "calendar" | "patients" | "profile") 
 }
 
 describe("intake start-session flow", () => {
-  it("renders Select Patient in required order and recent patients by lastVisitDate descending", async () => {
-    const onPatientSelected = vi.fn();
-    const renderer = await render(
-      <SelectPatientScreen
-        onBack={() => undefined}
-        onPatientSelected={onPatientSelected}
-      />,
-    );
-
-    const content = collectText(renderer.toJSON());
-    expect(renderer.root.findAllByProps({ testID: "mock-flat-list" })).toHaveLength(0);
-    expect(content).toContain("Add patient");
-    expect(content).toContain("Recent Patients");
-    expect(content).toContain("A-Z");
-
-    const textInputs = renderer.root.findAllByType("TextInput");
-    expect(textInputs[0]?.props.placeholder).toBe("Search by name or contact");
-
-    const addIdx = indexOfOrFail(content, "Add patient");
-    const recentIdx = indexOfOrFail(content, "Recent Patients");
-    const alphaIdx = indexOfOrFail(content, "A-Z");
-    expect(addIdx).toBeLessThan(recentIdx);
-    expect(recentIdx).toBeLessThan(alphaIdx);
-
-    const openRecentButtons = renderer.root.findAllByProps({
-      accessibilityLabel: "Open recent patient",
-    });
-    expect(openRecentButtons).toHaveLength(2);
-
-    const recentNames = openRecentButtons.map((node) =>
-      String(node.props["data-patient-name"]),
-    );
-    expect(recentNames).toEqual(["Grace Hopper", "Ada Lovelace"]);
-    expect(recentNames).not.toContain("Margaret Hamilton");
-  });
-
-  it("selects an existing patient and calls onPatientSelected", async () => {
-    const onPatientSelected = vi.fn();
-    const renderer = await render(
-      <SelectPatientScreen
-        onBack={() => undefined}
-        onPatientSelected={onPatientSelected}
-      />,
-    );
-
-    const existingPatientButton = renderer.root.findByProps({
-      accessibilityLabel: "Open recent patient",
-      "data-patient-id": "patient-1",
-    });
-
-    await act(async () => {
-      existingPatientButton.props.onPress();
-      await Promise.resolve();
-    });
-
-    expect(onPatientSelected).toHaveBeenCalledWith("patient-1");
-  });
-
-  it("adds a patient and selects the newly created id", async () => {
-    const onPatientSelected = vi.fn();
-    const renderer = await render(
-      <SelectPatientScreen
-        onBack={() => undefined}
-        onPatientSelected={onPatientSelected}
-      />,
-    );
-
-    const addPatientButton = renderer.root.findByProps({
-      accessibilityLabel: "Add New Patient",
-    });
-
-    await act(async () => {
-      addPatientButton.props.onPress();
-      await Promise.resolve();
-    });
-
-    const revealedAddPatientButton = renderer.root.findByProps({
-      accessibilityLabel: "Add New Patient",
-    });
-
-    const textInputs = renderer.root.findAllByType("TextInput");
-    const fullNameInput = textInputs.find(
-      (node) => node.props.placeholder === "Full name",
-    );
-    const phoneInput = textInputs.find(
-      (node) => node.props.placeholder === "Phone",
-    );
-    const conditionTagsInput = textInputs.find(
-      (node) => node.props.placeholder === "Condition tags",
-    );
-    expect(fullNameInput).toBeTruthy();
-    expect(phoneInput).toBeTruthy();
-    expect(conditionTagsInput).toBeTruthy();
-
-    await act(async () => {
-      fullNameInput?.props.onChangeText("New Patient");
-      phoneInput?.props.onChangeText("555-0104");
-      conditionTagsInput?.props.onChangeText("ankle, rehab");
-      await Promise.resolve();
-    });
-
-    await act(async () => {
-      await revealedAddPatientButton.props.onPress();
-    });
-
-    expect(hooks.createPatient.mutateAsync).toHaveBeenCalledWith({
-      fullName: "New Patient",
-      phone: "555-0104",
-      conditionTags: ["ankle", "rehab"],
-    });
-    expect(onPatientSelected).toHaveBeenCalledWith("patient-new");
-  });
-
   it("renders Start New Session with known patient context and template actions", async () => {
     const renderer = await render(
       <StartSessionScreen
@@ -1100,7 +974,7 @@ describe("intake start-session flow", () => {
     expect(hooks.lastComposerProps).toMatchObject({
       initialPatientId: "patient-1",
       initialSessionId: "session-from-appointment",
-      initialEntryMode: "capture",
+      initialEntryMode: "review",
       initialSource: "manual",
     });
   });
@@ -1173,6 +1047,85 @@ describe("intake start-session flow", () => {
     });
   });
 
+  it("keeps the patient list beside the profile on a tablet, with no Back to return to it", async () => {
+    reactNativeMocks.windowWidth = 800;
+    const { default: App } = await import("../../App");
+    const renderer = await render(<App />);
+
+    await act(async () => {
+      navigateThroughShell("patients");
+      await Promise.resolve();
+    });
+    expect(shellHarness.navPlacement).toBe("rail");
+    renderer.root.findByProps({ testID: "patients-detail-empty-state" });
+
+    await act(async () => {
+      renderer.root.findByProps({ accessibilityLabel: "open-patient-profile" }).props.onPress();
+      await Promise.resolve();
+    });
+
+    expect(collectText(renderer.toJSON())).toContain("Patient profile");
+    expect(shellHarness.patientListProps).toMatchObject({
+      isActive: true,
+      selectedPatientId: "patient-1",
+    });
+    expect(renderer.root.findAllByProps({ testID: "patient-profile-back-button" })).toHaveLength(0);
+    expect(renderer.root.findAllByProps({ testID: "patients-detail-empty-state" })).toHaveLength(0);
+    expect(shellHarness.showBottomNav).toBe(true);
+
+    // Android Back still clears the selection.
+    await act(async () => {
+      expect(dispatchHardwareBack()).toBe(true);
+      await Promise.resolve();
+    });
+    renderer.root.findByProps({ testID: "patients-detail-empty-state" });
+  });
+
+  it("opens a visit beside the calendar on a tablet and keeps navigation visible", async () => {
+    reactNativeMocks.windowWidth = 1280;
+    const { default: App } = await import("../../App");
+    const renderer = await render(<App />);
+
+    await act(async () => {
+      navigateThroughShell("calendar");
+      await Promise.resolve();
+    });
+    renderer.root.findByProps({ testID: "calendar-detail-empty-state" });
+
+    await act(async () => {
+      renderer.root.findByProps({ testID: "calendar-open-appointment-button" }).props.onPress();
+      await Promise.resolve();
+    });
+
+    expect(shellHarness.calendarProps).toMatchObject({
+      isActive: true,
+      selectedAppointmentId: "appointment-1",
+    });
+    expect(collectText(renderer.toJSON())).toContain("Appointment detail");
+    expect(renderer.root.findAllByProps({ testID: "appointment-detail-back-button" })).toHaveLength(0);
+    expect(shellHarness.showBottomNav).toBe(true);
+    expect(shellHarness.currentDestination).toBe("calendar");
+  });
+
+  it("keeps the phone layout single-pane with Back on the profile", async () => {
+    const { default: App } = await import("../../App");
+    const renderer = await render(<App />);
+
+    await act(async () => {
+      navigateThroughShell("patients");
+      await Promise.resolve();
+    });
+    expect(shellHarness.navPlacement).toBe("bottom");
+    expect(renderer.root.findAllByProps({ testID: "patients-detail-empty-state" })).toHaveLength(0);
+
+    await act(async () => {
+      renderer.root.findByProps({ accessibilityLabel: "open-patient-profile" }).props.onPress();
+      await Promise.resolve();
+    });
+    renderer.root.findByProps({ testID: "patient-profile-back-button" });
+    expect(shellHarness.patientListProps?.isActive).toBe(false);
+  });
+
   it("opens Start Session from a patient profile before choosing documentation mode", async () => {
     const { default: App } = await import("../../App");
     const renderer = await render(<App />);
@@ -1205,7 +1158,7 @@ describe("intake start-session flow", () => {
     renderer.root.findByProps({ testID: "note-back-button" });
     expect(hooks.lastComposerProps).toMatchObject({
       initialPatientId: "patient-1",
-      initialEntryMode: "capture",
+      initialEntryMode: "review",
       initialSource: "manual",
     });
 

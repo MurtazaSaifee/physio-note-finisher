@@ -1,13 +1,10 @@
 import "dotenv/config";
-import { prisma } from "./data/prismaClient.js";
 import { PrismaAuthRepository } from "./domain/auth/prismaAuthRepository.js";
 import { buildServer } from "./server.js";
 import { parseSchedulerEnv, parseSecurityEnv } from "./config/env.js";
 import { startRetentionScheduler } from "./workers/retentionScheduler.js";
 import { deleteObject } from "./infrastructure/s3/s3Client.js";
-import type { RetentionPeriod } from "./domain/audio/retentionService.js";
-
-const RETENTION_PERIODS = new Set<RetentionPeriod>(["7d", "30d", "90d", "forever"]);
+import { resolveClinicRetentionPeriod } from "./workers/retentionWorker.js";
 
 /**
  * Local development entrypoint. Demo data (clinic, clinician login, patients)
@@ -40,15 +37,7 @@ async function main(): Promise<void> {
     startRetentionScheduler({
       intervalMs: schedulerConfig.retentionSchedulerIntervalMs,
       s3DeleteObject: deleteObject,
-      async resolveRetentionPeriod(clinicId) {
-        const clinician = await prisma.user.findFirst({
-          where: { clinicId },
-          orderBy: { createdAt: "asc" },
-          select: { audioRetentionPeriod: true },
-        });
-        const period = clinician?.audioRetentionPeriod as RetentionPeriod | undefined;
-        return period && RETENTION_PERIODS.has(period) ? period : undefined;
-      },
+      resolveRetentionPeriod: resolveClinicRetentionPeriod,
     });
   }
 

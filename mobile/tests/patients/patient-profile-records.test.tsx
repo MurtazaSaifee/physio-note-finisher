@@ -159,6 +159,7 @@ vi.mock("../../features/patients/hooks/usePatients.js", () => ({
   usePatientTimeline: vi.fn(() => hookState.timeline),
   useUpdatePatient: vi.fn(() => hookState.updatePatientMutation),
   useArchivePatient: vi.fn(() => hookState.archivePatientMutation),
+  useErasePatient: vi.fn(() => ({ isPending: false, mutateAsync: vi.fn() })),
 }));
 
 vi.mock("../../features/exports/hooks/useExportRecords.js", () => ({
@@ -248,7 +249,7 @@ describe("patient profile records", () => {
 
     const text = collectText(renderer?.toJSON() ?? null);
     expect(text).toContain("Saved");
-    expect(text).toContain("Shared");
+    expect(text).toContain("Share sheet opened");
   });
 
   it("filters records by search query", async () => {
@@ -264,10 +265,10 @@ describe("patient profile records", () => {
     const textInputs = findTextInputs(renderer?.toJSON() ?? null);
     const searchInput = findSearchRecordsInput(textInputs);
 
-    // Before filter: both Saved and Shared status chips appear in Clinical Records
+    // Before filter: both Saved and Share sheet opened status chips appear in Clinical Records
     const textBefore = collectText(renderer?.toJSON() ?? null);
     expect(textBefore).toContain("Saved");
-    expect(textBefore).toContain("Shared");
+    expect(textBefore).toContain("Share sheet opened");
 
     expect(searchInput).toBeTruthy();
 
@@ -281,7 +282,7 @@ describe("patient profile records", () => {
     // After filter: only the matching record's status chip remains in Clinical Records
     const textAfter = collectText(renderer?.toJSON() ?? null);
     expect(textAfter).toContain("initial-evaluation");
-    expect(textAfter).toContain("Shared");
+    expect(textAfter).toContain("Share sheet opened");
     // Saved belongs to the follow-up record which should be filtered out of Clinical Records
     expect(textAfter).not.toContain("Saved");
   });

@@ -1,9 +1,10 @@
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   KeyboardAvoidingView,
   Platform,
   Pressable,
   ScrollView,
+  type ScrollViewInstance,
   StyleSheet,
   Text,
   View,
@@ -12,6 +13,8 @@ import { ChevronRight, Plus, SlidersHorizontal, X } from "lucide-react-native";
 
 import type { PatientListItem } from "../../../../shared/contracts/patients";
 import { useDebouncedValue } from "../../search/useDebouncedValue";
+import { useBackGuard } from "../../ui/backGuard";
+import { FloatingAddButton } from "../../ui/FloatingAddButton";
 import { MeridianScreenHeader } from "../../ui/meridian/ScreenHeader";
 import {
   MeridianButton,
@@ -20,14 +23,29 @@ import {
   MeridianInput,
   MeridianStatusPill,
 } from "../../ui/meridian/primitives";
+import { formatClinicalDate, formatClinicalDateTime } from "../../ui/formatClinicalDate";
 import { meridian } from "../../ui/meridian/tokens";
 import { typography } from "../../ui/meridian/typography";
+import {
+  getQueuedChanges,
+  getSavedPatients,
+  subscribeQueueChanges,
+} from "../../offline/storage/queueStore";
 import { usePatientList } from "../hooks/usePatients";
+import { ContinueCard, type ResumeTarget } from "../components/ContinueCard";
 
 type PatientListScreenProps = {
   onOpenPatient: (patientId: string) => void;
   onAddPatient: () => void;
+  /** Open a note that is still waiting to send; sessionId is null for a note not yet on the server. */
+  onOpenWaitingNote?: (patientId: string, sessionId: string | null) => void;
   isActive?: boolean;
+  /** Highlighted when the profile is open beside the list. */
+  selectedPatientId?: string;
+  /** Change this value to clear search and filters and scroll back to the top (after a delete). */
+  resetToken?: number;
+  /** Last patient or note open this session; shown as a Continue card above the list. */
+  resume?: ResumeTarget;
 };
 
 type WorkItem = {
@@ -54,35 +72,14 @@ function getInitials(name: string): string {
   return `${first.charAt(0)}${second.charAt(0)}`.toUpperCase();
 }
 
-function formatDate(value: string | null): string | null {
-  if (!value) {
-    return null;
-  }
-
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    return null;
-  }
-
-  return date.toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  });
-}
+const formatDate = formatClinicalDate;
 
 function formatLastVisit(value: string | null): string {
   return formatDate(value) ?? "No recent visit";
 }
 
 function formatNextAppointment(value: string): string {
-  const date = new Date(value);
-  return date.toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
+  return formatClinicalDateTime(value) ?? "";
 }
 
 function patientDisambiguator(item: PatientListItem): string | null {
@@ -144,10 +141,12 @@ function PatientRow({
   item,
   onOpenPatient,
   index,
+  selected,
 }: {
   item: PatientListItem;
   onOpenPatient: (patientId: string) => void;
   index: number;
+  selected: boolean;
 }): React.JSX.Element {
   const disambiguator = patientDisambiguator(item);
   const status = item.archivedAt
@@ -162,9 +161,10 @@ function PatientRow({
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`Open patient record for ${item.fullName}${disambiguator ? `, ${disambiguator}` : ""}`}
+      accessibilityState={{ selected }}
       testID={`patient-list-patient-${index}-card`}
       onPress={() => onOpenPatient(item.id)}
-      style={({ pressed }) => [styles.patientRow, pressed && styles.rowPressed]}
+      style={({ pressed }) => [styles.patientRow, selected && styles.patientRowSelected, pressed && styles.rowPressed]}
     >
       <View style={styles.initialsBadge}>
         <Text style={styles.initialsText}>{getInitials(item.fullName)}</Text>
@@ -190,13 +190,29 @@ function PatientRow({
 export function PatientListScreen({
   onOpenPatient,
   onAddPatient,
+  onOpenWaitingNote,
   isActive = true,
+  selectedPatientId,
+  resetToken,
+  resume,
 }: PatientListScreenProps): React.JSX.Element {
   const [query, setQuery] = useState("");
   const debouncedQuery = useDebouncedValue(query, 300);
   const [includeArchived, setIncludeArchived] = useState(false);
   const [alpha, setAlpha] = useState("All");
   const [isFilterOpen, setIsFilterOpen] = useState(false);
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  const [seenResetToken, setSeenResetToken] = useState(resetToken);
+  if (resetToken !== seenResetToken) {
+    setSeenResetToken(resetToken);
+    setIsFilterOpen(false);
+    setQuery("");
+    setIncludeArchived(false);
+    setAlpha("All");
+  }
+  useEffect(() => {
+    scrollRef.current?.scrollTo?.({ y: 0, animated: false });
+  }, [resetToken]);
 
   const listQuery = usePatientList({
     query: debouncedQuery,
@@ -204,8 +220,55 @@ export function PatientListScreen({
   }, { enabled: isActive });
   const isSearchUpdating = query !== debouncedQuery;
 
+  // With no connection, fall back to the saved copy of the last good list.
+  const savedItems = useMemo<PatientListItem[]>(
+    () =>
+      listQuery.isError && !includeArchived
+        ? getSavedPatients().map((saved) => ({
+            ...saved,
+            sex: null,
+            phone: null,
+            email: null,
+            addressLine: null,
+            conditionTags: [],
+            unfinishedNoteCount: 0,
+            recentSessionStatus: null,
+            nextAppointment: null,
+            archivedAt: null,
+            createdAt: "",
+            updatedAt: "",
+          }))
+        : [],
+    [listQuery.isError, includeArchived],
+  );
+  const sourceItems = listQuery.data?.items ?? savedItems;
+  const isShowingSavedList = !listQuery.data && savedItems.length > 0;
+
+  const queueSignature = useSyncExternalStore(
+    subscribeQueueChanges,
+    () => getQueuedChanges().map((change) => change.id).join("|"),
+    () => "",
+  );
+  const waitingNotes = useMemo(() => {
+    const seen = new Set<string>();
+    const rows: Array<{ patientId: string; sessionId: string | null; name: string }> = [];
+    for (const change of getQueuedChanges()) {
+      if (change.type === "appointmentEdit" || seen.has(change.patientId)) continue;
+      seen.add(change.patientId);
+      const known = sourceItems.find((item) => item.id === change.patientId)
+        ?? getSavedPatients().find((saved) => saved.id === change.patientId);
+      rows.push({
+        patientId: change.patientId,
+        sessionId: change.type === "noteEdit" ? change.sessionId : null,
+        name: known?.fullName ?? "Patient",
+      });
+    }
+    return rows;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queueSignature, sourceItems]);
+
   const filteredItems = useMemo(() => {
-    const items = listQuery.data?.items ?? [];
+    const items = sourceItems;
     const search = debouncedQuery.trim().toLowerCase();
 
     const bySearch = search.length === 0
@@ -219,15 +282,33 @@ export function PatientListScreen({
     return alpha === "All"
       ? bySearch
       : bySearch.filter((item) => item.fullName.toUpperCase().startsWith(alpha));
-  }, [alpha, debouncedQuery, listQuery.data?.items]);
-  const workItems = useMemo(
-    () => getWorkItems(listQuery.data?.items ?? [], Date.now()),
-    [listQuery.data?.items],
+  }, [alpha, debouncedQuery, sourceItems]);
+  const computedWorkItems = useMemo(
+    () => getWorkItems(sourceItems, Date.now()),
+    [sourceItems],
   );
+  // Keep the Today card in place while a search narrows the list, so the page does not jump.
+  const lastWorkItemsRef = useRef<WorkItem[]>([]);
+  if (debouncedQuery.trim().length === 0) {
+    lastWorkItemsRef.current = computedWorkItems;
+  }
+  const workItems = debouncedQuery.trim().length === 0 ? computedWorkItems : lastWorkItemsRef.current;
   const hasActiveFilters = includeArchived || alpha !== "All";
-  const countLabel = listQuery.isLoading || listQuery.isError
+  const isSearching = debouncedQuery.trim().length > 0 || hasActiveFilters;
+  const countLabel = listQuery.isLoading || (listQuery.isError && !isShowingSavedList)
     ? "— patients"
     : `${filteredItems.length} patient${filteredItems.length === 1 ? "" : "s"}`;
+
+  // Back first closes the filter panel and clears the search, then leaves.
+  const hasSearchState = isFilterOpen || query.length > 0 || hasActiveFilters;
+  const handleBack = useCallback(() => {
+    setIsFilterOpen(false);
+    setQuery("");
+    setIncludeArchived(false);
+    setAlpha("All");
+    return true;
+  }, []);
+  useBackGuard(isActive && hasSearchState ? handleBack : null);
 
   function clearFilters(): void {
     setIncludeArchived(false);
@@ -242,6 +323,7 @@ export function PatientListScreen({
         style={styles.keyboardRoot}
       >
         <ScrollView
+          ref={scrollRef}
           automaticallyAdjustKeyboardInsets
           contentContainerStyle={styles.screen}
           keyboardDismissMode="on-drag"
@@ -261,6 +343,37 @@ export function PatientListScreen({
               />
             )}
           />
+
+          {resume ? (
+            <ContinueCard
+              resume={resume}
+              onOpenPatient={onOpenPatient}
+              onOpenNote={(patientId, sessionId) => onOpenWaitingNote?.(patientId, sessionId)}
+            />
+          ) : null}
+
+          {waitingNotes.length > 0 && onOpenWaitingNote ? (
+            <View style={styles.todaySection}>
+              <Text accessibilityRole="header" style={styles.sectionLabel}>Waiting to send</Text>
+              {waitingNotes.map((row, index) => (
+                <Pressable
+                  key={row.patientId}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${row.name}, note waiting to send, saved on this phone`}
+                  testID={`patient-list-waiting-${index}-card`}
+                  onPress={() => onOpenWaitingNote(row.patientId, row.sessionId)}
+                  style={({ pressed }) => [styles.workItem, pressed && styles.rowPressed]}
+                >
+                  <View style={styles.workItemCopy}>
+                    <Text style={styles.workItemLabel}>Waiting to send</Text>
+                    <Text style={styles.workItemName}>{row.name}</Text>
+                    <Text style={styles.metaText}>Saved on this phone. Opens the note.</Text>
+                  </View>
+                  <ChevronRight color={meridian.color.textSubtle} size={20} accessibilityElementsHidden />
+                </Pressable>
+              ))}
+            </View>
+          ) : null}
 
           {workItems.length > 0 ? (
             <View style={styles.todaySection}>
@@ -294,6 +407,7 @@ export function PatientListScreen({
                   onChangeText={(value) => {
                     setQuery(value);
                   }}
+                  keyboardType={/^\d+$/.test(query) ? "number-pad" : "default"}
                   accessibilityLabel="Search patients"
                   accessibilityHint="Search by name, phone, or email"
                   testID="patient-list-search-input"
@@ -386,7 +500,7 @@ export function PatientListScreen({
           <View style={styles.resultsSection}>
             {listQuery.isLoading ? (
               <Text accessibilityLiveRegion="polite" style={styles.emptyText}>Loading patients...</Text>
-            ) : listQuery.isError ? (
+            ) : listQuery.isError && !isShowingSavedList ? (
               <MeridianEmptyState
                 title="We could not load patients"
                 message="Check the connection and try again."
@@ -404,26 +518,62 @@ export function PatientListScreen({
               />
             ) : filteredItems.length ? (
               <View style={styles.results}>
+                {isShowingSavedList ? (
+                  <Text accessibilityLiveRegion="polite" style={styles.metaText} testID="patient-list-saved-list-line">
+                    Showing saved list. Offline.
+                  </Text>
+                ) : null}
                 {filteredItems.map((item, index) => (
                   <PatientRow
                     key={item.id}
                     item={item}
                     index={index}
+                    selected={item.id === selectedPatientId}
                     onOpenPatient={onOpenPatient}
                   />
                 ))}
               </View>
             ) : (
-              <MeridianEmptyState
-                title="No patients found"
-                message="Try another search or add a new patient."
-                testID="patient-list-empty-state"
-              />
+              isSearching ? (
+                <MeridianEmptyState
+                  title="No patients found"
+                  message={
+                    includeArchived
+                      ? "Try another search or add a new patient."
+                      : "Archived charts are hidden. Try another search, include archived charts, or add a new patient."
+                  }
+                  testID="patient-list-empty-state"
+                  action={
+                    includeArchived ? undefined : (
+                      <MeridianButton
+                        label="Include archived"
+                        variant="ghost"
+                        onPress={() => setIncludeArchived(true)}
+                        testID="patient-list-empty-include-archived-button"
+                      />
+                    )
+                  }
+                />
+              ) : (
+                <MeridianEmptyState
+                  title="No patients yet"
+                  message="Add your first patient to start documenting visits."
+                  testID="patient-list-empty-state"
+                  action={
+                    <MeridianButton
+                      label="Add your first patient"
+                      variant="primary"
+                      onPress={onAddPatient}
+                      testID="patient-list-empty-add-button"
+                    />
+                  }
+                />
+              )
             )}
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
-
+      <FloatingAddButton label="Add patient" onPress={onAddPatient} testID="patient-list-fab-add-button" />
     </View>
   );
 }
@@ -593,6 +743,12 @@ const styles = StyleSheet.create({
     borderBottomColor: meridian.color.border,
     borderBottomWidth: 1,
   },
+  patientRowSelected: {
+    marginHorizontal: -meridian.spacing.sm,
+    paddingHorizontal: meridian.spacing.sm,
+    borderRadius: meridian.radius.control,
+    backgroundColor: meridian.color.primarySoft,
+  },
   rowPressed: {
     opacity: 0.72,
   },
@@ -614,11 +770,15 @@ const styles = StyleSheet.create({
   },
   patientTitleRow: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     gap: meridian.spacing.sm,
   },
   patientName: {
     flex: 1,
+    // In the narrow tablet list pane the status pill moves under the name
+    // instead of squeezing it into broken words.
+    minWidth: 120,
     ...typography.body,
     color: meridian.color.text,
     fontSize: 16,

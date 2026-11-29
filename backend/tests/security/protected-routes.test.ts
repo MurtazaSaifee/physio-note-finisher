@@ -46,7 +46,7 @@ async function buildProtectedRoutesApp(): Promise<FastifyInstance> {
     firstName: "Dr",
     lastName: "Physio",
     emailVerified: true,
-    passwordHash: await hashUserPassword("Passw0rd!"),
+    passwordHash: await hashUserPassword("Clinic notes 2026!"),
     tokenVersion: 1,
   });
   app.decorate("authRepository", repository);
@@ -234,7 +234,7 @@ describe("authz matrix for sensitive routes", () => {
         firstName: "Dr",
         lastName: "Physio",
         emailVerified: true,
-        passwordHash: await hashUserPassword("Passw0rd!"),
+        passwordHash: await hashUserPassword("Clinic notes 2026!"),
         tokenVersion: 0,
       });
 
@@ -243,7 +243,7 @@ describe("authz matrix for sensitive routes", () => {
         url: "/api/v1/auth/login",
         payload: {
           email: "clinician@example.com",
-          password: "Passw0rd!",
+          password: "Clinic notes 2026!",
         },
       });
       expect(loginResponse.statusCode).toBe(200);
@@ -293,7 +293,7 @@ describe("authz matrix for sensitive routes", () => {
         firstName: "Unverified",
         lastName: "Clinician",
         emailVerified: false,
-        passwordHash: await hashUserPassword("Passw0rd!"),
+        passwordHash: await hashUserPassword("Clinic notes 2026!"),
         tokenVersion: 0,
       });
 

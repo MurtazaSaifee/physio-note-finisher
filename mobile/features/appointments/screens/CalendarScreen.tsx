@@ -11,6 +11,9 @@ import DateTimePicker from "@react-native-community/datetimepicker";
 import type { DateTimePickerEvent } from "@react-native-community/datetimepicker";
 import { ChevronLeft, ChevronRight, Plus } from "lucide-react-native";
 
+import { FloatingAddButton } from "../../ui/FloatingAddButton";
+import { appointmentStatusLabel } from "../appointmentStatusLabel";
+import { formatClinicalWeekdayDate } from "../../ui/formatClinicalDate";
 import { MeridianButton, MeridianEmptyState } from "../../ui/meridian/primitives";
 import { MeridianScreenHeader } from "../../ui/meridian/ScreenHeader";
 import { meridian } from "../../ui/meridian/tokens";
@@ -29,17 +32,7 @@ function formatTime(dateString: string): string {
     .padStart(2, "0")}`;
 }
 
-function formatAppointmentStatus(status: string): string {
-  return status.charAt(0).toUpperCase() + status.slice(1).toLowerCase();
-}
-
-function formatAgendaDate(date: Date): string {
-  return date.toLocaleDateString("en-US", {
-    weekday: "short",
-    month: "short",
-    day: "numeric",
-  });
-}
+const formatAgendaDate = formatClinicalWeekdayDate;
 
 function getLocalDateString(date: Date): string {
   const offset = date.getTimezoneOffset();
@@ -87,15 +80,30 @@ export type CalendarScreenProps = {
   onOpenAppointment: (appointmentId: string) => void;
   onNewAppointment: () => void;
   isActive?: boolean;
+  /** Highlighted when the visit is open beside the calendar. */
+  selectedAppointmentId?: string;
+  /** ISO time of a visit just booked or moved; the agenda jumps to that day. */
+  focusDate?: string | undefined;
 };
 
 export function CalendarScreen({
   onOpenAppointment,
   onNewAppointment,
   isActive = true,
+  selectedAppointmentId,
+  focusDate,
 }: CalendarScreenProps): React.JSX.Element {
   const [currentDate, setCurrentDate] = useState<Date>(new Date());
   const [isDatePickerVisible, setIsDatePickerVisible] = useState(false);
+  // Show the day of a visit that was just booked or moved.
+  const [seenFocusDate, setSeenFocusDate] = useState(focusDate);
+  if (focusDate !== seenFocusDate) {
+    setSeenFocusDate(focusDate);
+    const focused = focusDate ? new Date(focusDate) : null;
+    if (focused && !Number.isNaN(focused.getTime())) {
+      setCurrentDate(focused);
+    }
+  }
   const dateString = getLocalDateString(currentDate);
   const timezoneOffset = getTimezoneOffsetString(currentDate);
   const dayQuery = useAppointmentDay(dateString, timezoneOffset, { enabled: isActive });
@@ -163,19 +171,29 @@ export function CalendarScreen({
         <MeridianScreenHeader
           title="Calendar"
           variant="root"
-          action={
-            !isViewingToday ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Return to today"
-                onPress={() => setCurrentDate(new Date())}
-                testID="calendar-today-button"
-                style={({ pressed }) => [styles.todayAction, pressed && styles.pressed]}
-              >
-                <Text style={styles.todayActionText}>Go to today</Text>
-              </Pressable>
-            ) : undefined
-          }
+          action={(
+            <View style={styles.headerActions}>
+              {!isViewingToday ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Return to today"
+                  onPress={() => setCurrentDate(new Date())}
+                  testID="calendar-today-button"
+                  style={({ pressed }) => [styles.todayAction, pressed && styles.pressed]}
+                >
+                  <Text style={styles.todayActionText}>Go to today</Text>
+                </Pressable>
+              ) : null}
+              <MeridianButton
+                accessibilityLabel="Add appointment"
+                icon={<Plus color={meridian.color.primary} size={18} accessibilityElementsHidden />}
+                label="Add"
+                onPress={onNewAppointment}
+                testID="calendar-add-appointment-button"
+                variant="ghost"
+              />
+            </View>
+          )}
         />
 
         <View style={styles.dateControls}>
@@ -183,6 +201,7 @@ export function CalendarScreen({
             accessibilityRole="button"
             accessibilityLabel="Previous day"
             onPress={() => setCurrentDate((date) => shiftDay(date, -1))}
+            hitSlop={2}
             testID="calendar-previous-day-button"
             style={({ pressed }) => [styles.dateNavigationButton, pressed && styles.pressed]}
           >
@@ -204,6 +223,7 @@ export function CalendarScreen({
             accessibilityRole="button"
             accessibilityLabel="Next day"
             onPress={() => setCurrentDate((date) => shiftDay(date, 1))}
+            hitSlop={2}
             testID="calendar-next-day-button"
             style={({ pressed }) => [styles.dateNavigationButton, pressed && styles.pressed]}
           >
@@ -273,8 +293,16 @@ export function CalendarScreen({
         ) : agendaAppointments.length === 0 && !nextUpcoming ? (
           <MeridianEmptyState
             title="No visits scheduled"
-            message="Use + Add to schedule a visit for this day."
+            message="Nothing is booked for this day yet."
             testID="calendar-empty-state"
+            action={(
+              <MeridianButton
+                label="Schedule a visit"
+                variant="primary"
+                onPress={onNewAppointment}
+                testID="calendar-empty-schedule-button"
+              />
+            )}
           />
         ) : (
           <View style={styles.appointmentList}>
@@ -283,9 +311,14 @@ export function CalendarScreen({
                 key={appointment.id}
                 accessibilityRole="button"
                 accessibilityLabel={`Open appointment for ${appointment.patientName} at ${formatTime(appointment.scheduledAt)}`}
+                accessibilityState={{ selected: appointment.id === selectedAppointmentId }}
                 onPress={() => onOpenAppointment(appointment.id)}
                 testID={`calendar-appointment-${index}-button`}
-                style={({ pressed }) => [styles.appointmentRow, pressed && styles.pressed]}
+                style={({ pressed }) => [
+                  styles.appointmentRow,
+                  appointment.id === selectedAppointmentId && styles.appointmentRowSelected,
+                  pressed && styles.pressed,
+                ]}
               >
                 <Text style={styles.timeLabel}>{formatTime(appointment.scheduledAt)}</Text>
                 <View style={styles.appointmentCopy}>
@@ -296,7 +329,7 @@ export function CalendarScreen({
                   testID={`calendar-appointment-${index}-status`}
                   style={[styles.statusText, { color: getStatusColor(appointment.status) }]}
                 >
-                  {formatAppointmentStatus(appointment.status)}
+                  {appointmentStatusLabel(appointment.status, appointment.scheduledAt)}
                 </Text>
                 <ChevronRight color={meridian.color.textSubtle} size={18} />
               </Pressable>
@@ -304,17 +337,7 @@ export function CalendarScreen({
           </View>
         )}
       </ScrollView>
-
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Add appointment"
-        onPress={onNewAppointment}
-        testID="calendar-add-appointment-button"
-        style={({ pressed }) => [styles.addButton, pressed && styles.pressed]}
-      >
-        <Plus color={meridian.color.surface} size={20} />
-        <Text style={styles.addButtonText}>Add</Text>
-      </Pressable>
+      <FloatingAddButton label="Add visit" onPress={onNewAppointment} testID="calendar-fab-add-button" />
     </View>
   );
 }
@@ -356,6 +379,10 @@ const styles = StyleSheet.create({
   selectedDateText: {
     ...typography.label,
     color: meridian.color.text,
+  },
+  headerActions: {
+    flexDirection: "row",
+    alignItems: "center",
   },
   todayAction: {
     minHeight: meridian.touchTarget.hit,
@@ -426,6 +453,12 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: meridian.color.border,
   },
+  appointmentRowSelected: {
+    marginHorizontal: -meridian.spacing.sm,
+    paddingHorizontal: meridian.spacing.sm,
+    borderRadius: meridian.radius.control,
+    backgroundColor: meridian.color.primarySoft,
+  },
   appointmentRow: {
     minHeight: 72,
     flexDirection: "row",
@@ -455,23 +488,6 @@ const styles = StyleSheet.create({
   statusText: {
     ...typography.label,
     textTransform: "capitalize",
-  },
-  addButton: {
-    position: "absolute",
-    right: meridian.spacing.lg,
-    bottom: meridian.spacing.lg,
-    minHeight: meridian.touchTarget.visible,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: meridian.spacing.xs,
-    paddingHorizontal: meridian.spacing.md,
-    borderRadius: meridian.radius.chip,
-    backgroundColor: meridian.color.primary,
-  },
-  addButtonText: {
-    ...typography.label,
-    color: meridian.color.surface,
   },
   pressed: {
     opacity: 0.8,

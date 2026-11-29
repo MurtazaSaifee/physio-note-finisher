@@ -1,88 +1,86 @@
 import React from "react";
-import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import { meridian } from "../../ui/meridian/tokens";
 import { typography } from "../../ui/meridian/typography";
 import type { SyncState } from "../../../../shared/contracts/offline";
 
 export type SyncOverlayProps = {
   syncState: SyncState;
+  isOnline?: boolean;
+  /** Changes that just reached the server; shown briefly as "sent". */
+  sentCount?: number;
+  onRetry?: () => void;
 };
 
-export function SyncOverlay({ syncState }: SyncOverlayProps): React.JSX.Element | null {
-  if (syncState.status === "failed") {
-    return (
-      <View style={styles.errorBanner} testID="sync-error-state">
-        <Text style={styles.errorTitle}>Sync needs attention</Text>
-        <Text style={styles.errorText}>
-          We couldn't sync these changes. They are still saved on this device.
-        </Text>
-      </View>
-    );
+function plural(count: number): string {
+  return count === 1 ? "1 change" : `${count} changes`;
+}
+
+// A thin bar in the page flow, never a panel over the content.
+export function SyncOverlay({
+  syncState,
+  isOnline = true,
+  sentCount = 0,
+  onRetry,
+}: SyncOverlayProps): React.JSX.Element | null {
+  const pending = syncState.pendingCount;
+  let message: string | null = null;
+  let canRetry = false;
+
+  if (syncState.status === "syncing") {
+    message = `Sending ${plural(syncState.totalItems ?? pending)}...`;
+  } else if (pending > 0 && !isOnline) {
+    message = `${plural(pending)} saved on this phone. Will send when you are back online.`;
+  } else if (pending > 0) {
+    message = `Waiting to send. ${plural(pending)} saved on this phone.`;
+    canRetry = true;
+  } else if (sentCount > 0) {
+    message = sentCount === 1 ? "1 change sent" : `${sentCount} changes sent`;
   }
 
-  if (syncState.status !== "syncing") {
+  if (!message) {
     return null;
   }
 
-  const current = syncState.currentItem ?? 0;
-  const total = syncState.totalItems ?? 0;
-
   return (
-    <View style={styles.overlay} pointerEvents="auto">
-      <View style={styles.container}>
-        <ActivityIndicator size="large" color={meridian.color.primary} />
-        <Text style={styles.text}>
-          Syncing {current} of {total} changes...
-        </Text>
-      </View>
+    <View style={styles.bar} accessibilityLiveRegion="polite" testID="sync-status-bar">
+      <Text style={styles.text}>{message}</Text>
+      {canRetry && onRetry ? (
+        <Pressable
+          accessibilityRole="button"
+          onPress={onRetry}
+          style={styles.retry}
+          testID="sync-bar-retry-button"
+        >
+          <Text style={styles.retryText}>Try now</Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  overlay: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    backgroundColor: "rgba(0,0,0,0.35)",
-    justifyContent: "center",
+  bar: {
+    flexDirection: "row",
     alignItems: "center",
-    zIndex: 999,
-  },
-  container: {
-    backgroundColor: meridian.color.surface,
-    borderRadius: meridian.radius.card,
-    padding: meridian.spacing.lg,
+    justifyContent: "space-between",
     gap: meridian.spacing.md,
-    alignItems: "center",
-    minWidth: 200,
+    paddingHorizontal: meridian.spacing.lg,
+    paddingVertical: meridian.spacing.sm,
+    backgroundColor: meridian.color.surfaceMuted,
   },
   text: {
     ...typography.body,
+    flex: 1,
     color: meridian.color.text,
-    textAlign: "center",
   },
-  errorBanner: {
-    position: "absolute",
-    left: meridian.spacing.lg,
-    right: meridian.spacing.lg,
-    bottom: meridian.spacing.lg,
-    backgroundColor: meridian.color.warningSoft,
-    borderColor: meridian.color.warning,
-    borderWidth: 1,
-    borderRadius: meridian.radius.card,
-    padding: meridian.spacing.md,
-    gap: meridian.spacing.xs,
-    zIndex: 999,
+  retry: {
+    minHeight: 48,
+    justifyContent: "center",
+    paddingHorizontal: meridian.spacing.sm,
   },
-  errorTitle: {
+  retryText: {
     ...typography.label,
-    color: meridian.color.warning,
-  },
-  errorText: {
-    ...typography.body,
-    color: meridian.color.text,
+    color: meridian.color.primary,
   },
 });

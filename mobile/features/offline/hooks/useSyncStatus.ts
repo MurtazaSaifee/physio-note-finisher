@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import type { SyncState, SyncStatus } from "../../../../shared/contracts/offline";
 import { useAuth } from "../../auth/providers/AuthProvider";
@@ -12,6 +12,8 @@ import {
   addEventListener,
   getConnectivityState,
 } from "../services/connectivity";
+
+const SYNC_RETRY_INTERVAL_MS = 30_000;
 
 export function useSyncStatus(apis?: SyncApis) {
   const { runProtectedAction } = useAuth();
@@ -76,6 +78,28 @@ export function useSyncStatus(apis?: SyncApis) {
     });
     refreshState();
   }, [runProtectedAction, refreshState, apis, showToast]);
+
+  // Going online is not the only time to sync: edits can already be queued
+  // when the app opens, and a failed sync promises to try again in 30 s.
+  const triggerReplayRef = useRef(triggerReplay);
+  useEffect(() => {
+    triggerReplayRef.current = triggerReplay;
+  }, [triggerReplay]);
+
+  useEffect(() => {
+    const replayIfPending = () => {
+      if (
+        getConnectivityState() &&
+        getQueuedChanges().length > 0 &&
+        getSyncState().status !== "syncing"
+      ) {
+        void triggerReplayRef.current();
+      }
+    };
+    replayIfPending();
+    const interval = setInterval(replayIfPending, SYNC_RETRY_INTERVAL_MS);
+    return () => clearInterval(interval);
+  }, []);
 
   return {
     state,

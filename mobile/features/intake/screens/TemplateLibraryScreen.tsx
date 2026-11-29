@@ -1,5 +1,6 @@
 import React, { useCallback, useState } from "react";
 import { FlatList, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useBackGuard } from "../../ui/backGuard";
 import {
   ArrowUpRight,
   ChevronRight,
@@ -224,6 +225,11 @@ export function TemplateLibraryScreen({
 }: TemplateLibraryScreenProps): React.JSX.Element {
   const [query, setQuery] = useState("");
   const [previewTemplate, setPreviewTemplate] = useState<ConditionTemplate | null>(null);
+  const closePreview = useCallback(() => {
+    setPreviewTemplate(null);
+    return true;
+  }, []);
+  useBackGuard(previewTemplate ? closePreview : null);
 
   const templateQuery = useConditionTemplates({
     patientId,
@@ -361,7 +367,8 @@ const styles = StyleSheet.create({
   screen: {
     paddingHorizontal: meridian.spacing.lg,
     paddingTop: meridian.spacing.lg,
-    paddingBottom: meridian.spacing.xl,
+    // Clears the gesture bar so "Use template" is never under it.
+    paddingBottom: 96,
     gap: meridian.spacing.lg,
     backgroundColor: meridian.color.background,
   },

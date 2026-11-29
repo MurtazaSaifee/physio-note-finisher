@@ -7,6 +7,7 @@ import { meridian } from "../../ui/meridian/tokens";
 import { typography } from "../../ui/meridian/typography";
 import { MeridianButton, MeridianEmptyState, MeridianStatusPill } from "../../ui/meridian/primitives";
 import { MeridianScreenHeader } from "../../ui/meridian/ScreenHeader";
+import type { LastVisitSeed } from "../../intake/screens/StartSessionScreen";
 import { formatClinicalDate } from "../../ui/formatClinicalDate";
 
 type ReadOnlyNotePreviewScreenProps = {
@@ -23,7 +24,9 @@ type ReadOnlyNotePreviewScreenProps = {
       plan: string;
     };
   }) => void;
-  onCreateNewDraftFromSession?: () => void;
+  onCreateNewDraftFromSession?: (seed: LastVisitSeed) => void;
+  /** Opens who-did-what for this note. */
+  onViewHistory?: (sessionId: string) => void;
   onBack?: () => void;
 };
 
@@ -32,6 +35,7 @@ export function ReadOnlyNotePreviewScreen({
   sessionId,
   onOpenExportShare,
   onCreateNewDraftFromSession,
+  onViewHistory,
   onBack,
 }: ReadOnlyNotePreviewScreenProps): React.JSX.Element {
   const patientProfileQuery = usePatientProfile(patientId);
@@ -89,6 +93,7 @@ export function ReadOnlyNotePreviewScreen({
   }
 
   return (
+    <View style={styles.root}>
     <ScrollView contentContainerStyle={styles.screen} keyboardShouldPersistTaps="handled">
       <View style={styles.headerRow}>
         <MeridianScreenHeader
@@ -132,6 +137,17 @@ export function ReadOnlyNotePreviewScreen({
         </View>
       ) : null}
 
+      {onViewHistory ? (
+        <MeridianButton
+          label="History"
+          variant="secondary"
+          accessibilityLabel="View who exported or changed this note"
+          onPress={() => onViewHistory(sessionId)}
+          testID="read-only-preview-history-button"
+        />
+      ) : null}
+
+    </ScrollView>
       {session?.noteStatus === "finalized" ? (
         <View style={styles.actionArea}>
           <MeridianButton
@@ -153,24 +169,35 @@ export function ReadOnlyNotePreviewScreen({
             testID="read-only-preview-export-button"
           />
           <MeridianButton
-            label="Create new draft from this session"
+            label="New draft from this note"
             variant="secondary"
-            accessibilityLabel="Create new draft from this session"
+            accessibilityLabel="New draft from this note"
             disabled={!onCreateNewDraftFromSession}
-            {...(onCreateNewDraftFromSession ? { onPress: onCreateNewDraftFromSession } : {})}
+            onPress={() =>
+              onCreateNewDraftFromSession?.({
+                sessionId,
+                sessionDate: session?.sessionDate ?? "",
+                plan: noteQuery.data?.sections?.plan?.trim() ?? "",
+                assessment: noteQuery.data?.sections?.assessment?.trim() ?? "",
+              })
+            }
             testID="read-only-preview-create-draft-button"
           />
         </View>
       ) : null}
-    </ScrollView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+    backgroundColor: meridian.color.background,
+  },
   screen: {
     padding: meridian.spacing.lg,
     gap: meridian.spacing.lg,
-    backgroundColor: meridian.color.surface,
+    backgroundColor: meridian.color.background,
   },
   stateScreen: {
     flex: 1,
@@ -233,7 +260,10 @@ const styles = StyleSheet.create({
     lineHeight: 22,
   },
   actionArea: {
-    marginTop: meridian.spacing.sm,
+    padding: meridian.spacing.lg,
     gap: meridian.spacing.sm,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: meridian.color.border,
+    backgroundColor: meridian.color.surface,
   },
 });

@@ -332,7 +332,7 @@ describe("phase12-production-gate: D-21 E2E Integration", () => {
           firstName: "Gate",
           lastName: "Test",
           email: "gate.e2e@example.com",
-          password: "Passw0rd!",
+          password: "Clinic notes 2026!",
           acknowledgementVersion: "2026-07-17",
         },
       });

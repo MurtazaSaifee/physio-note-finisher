@@ -59,15 +59,10 @@ requirements_concise.md
 stitch-proxy.js
 stitch-wrapper.js
 /.planning/research/stitch-swiftsoap/
-.github/workflows/backup-check.yml
 .github/workflows/ci.yml
-.github/workflows/deploy-backend.yml
 .github/workflows/deploy-mobile.yml
-.github/workflows/migrate.yml
 mobile/.eas/workflows/e2e-test-android.yml
 scripts/build-staging-apk.sh
-scripts/check-infra-contracts.cjs
-scripts/check-infra-contracts.test.cjs
 scripts/learning-site-smoke.cjs
 scripts/tutorial-audit.mjs
 scripts/tutorial-publish.mjs
@@ -79,7 +74,13 @@ scripts/verify-clinical-defect-ledger.test.cjs
 scripts/verify-production-audit-exceptions.cjs
 scripts/verify-production-audit-exceptions.test.cjs
 scripts/workspace-health-audit.cjs
-backend/tests/integration/phase13-entrypoints.test.ts
 
 # Output of scripts/api-tour.sh
 physio-note-export.pdf
+
+# Terraform backend settings (hold the account id)
+infra/backend.hcl
+infra/tfplan
+
+# SOAP eval outputs (scripts/soap-eval.ts)
+backend/evals/soap/results/

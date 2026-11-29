@@ -104,6 +104,15 @@ export interface GenerateSoapInput {
   }>;
   templateHints?: string[];
   clinicPreferences?: string;
+  /**
+   * Redraft one section of an existing note. The provider still returns all
+   * four sections; the caller keeps only this one.
+   */
+  regenerate?: {
+    section: "subjective" | "objective" | "assessment" | "plan";
+    currentSections: { subjective: string; objective: string; assessment: string; plan: string };
+    hint?: string;
+  };
 }
 
 /**

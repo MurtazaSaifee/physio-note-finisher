@@ -80,7 +80,7 @@ describe("security baseline controls", () => {
       },
       payload: {
         email: "clinician@example.com",
-        password: "Passw0rd!",
+        password: "Clinic notes 2026!",
       },
     });
 
@@ -122,7 +122,7 @@ describe("security baseline controls", () => {
   it("enforces 5/min login and 10/min refresh throttles", async () => {
     const repository = createInMemoryAuthRepository();
     const app = await buildServer({ repository });
-    const passwordHash = await hashUserPassword("Passw0rd!");
+    const passwordHash = await hashUserPassword("Clinic notes 2026!");
 
     await repository.createUser({
       id: "user-1",
@@ -142,7 +142,7 @@ describe("security baseline controls", () => {
         url: "/api/v1/auth/login",
         payload: {
           email: "clinician@example.com",
-          password: "Passw0rd!",
+          password: "Clinic notes 2026!",
         },
       });
 
@@ -154,7 +154,7 @@ describe("security baseline controls", () => {
       url: "/api/v1/auth/login",
       payload: {
         email: "clinician@example.com",
-        password: "Passw0rd!",
+        password: "Clinic notes 2026!",
       },
     });
 
@@ -169,7 +169,7 @@ describe("security baseline controls", () => {
       },
       payload: {
         email: "clinician@example.com",
-        password: "Passw0rd!",
+        password: "Clinic notes 2026!",
       },
     });
 
@@ -209,7 +209,7 @@ describe("security baseline controls", () => {
   it("returns 400 for malformed auth payloads before domain state mutation", async () => {
     const repository = createInMemoryAuthRepository();
     const app = await buildServer({ repository });
-    const passwordHash = await hashUserPassword("Passw0rd!");
+    const passwordHash = await hashUserPassword("Clinic notes 2026!");
 
     await repository.createUser({
       id: "user-1",
@@ -251,7 +251,7 @@ describe("security baseline controls", () => {
   it("logs correlation metadata while omitting sensitive auth and clinical values", async () => {
     const repository = createInMemoryAuthRepository();
     const app = await buildServer({ repository });
-    const passwordHash = await hashUserPassword("Passw0rd!");
+    const passwordHash = await hashUserPassword("Clinic notes 2026!");
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const attemptedPassword = "WrongPassword!123";
     const clinicalText = "patient reports severe lumbar pain after rotation";

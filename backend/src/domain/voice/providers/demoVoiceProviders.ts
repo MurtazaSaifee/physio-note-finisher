@@ -25,9 +25,13 @@ const DEMO_SOAP: SoapNoteDraft = {
   subjective:
     "Left knee pain 2/10 at rest, 4/10 after stairs, ~8 weeks after ACL reconstruction. " +
     "Reports good adherence to the home exercise programme.",
+  // Like the real draft: dictated findings first, then exam items with blank
+  // results ("___") that the clinician fills in or deletes before finalizing.
   objective:
     "Knee flexion 120°, full extension. Small effusion. Mild dynamic valgus on single-leg squat. " +
-    "Normal gait without aids.",
+    "Normal gait without aids.\n" +
+    "- Quadriceps lag on straight-leg raise: ___\n" +
+    "- KOOS (outcome measure): ___",
   assessment:
     "Progressing as expected for this stage post-ACL reconstruction. " +
     "Neuromuscular control is the main remaining limitation.",

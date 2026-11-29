@@ -97,6 +97,44 @@ describe("voice consent gate", () => {
     });
   });
 
+  it("reports consent status via GET /api/v1/voice/consents/:patientId, scoped to the caller's clinic", async () => {
+    vi.mocked(prisma.patientConsent.findFirst).mockResolvedValueOnce({ id: "consent-1" } as never);
+    const app = await buildApp();
+    const accessToken = createAccessToken("clinic-1");
+    const headers = { authorization: `Bearer ${accessToken}`, "x-clinic-id": "clinic-1" };
+    const yes = await app.inject({ method: "GET", url: "/api/v1/voice/consents/patient-1", headers });
+    expect(yes.json()).toEqual({ success: true, data: { hasConsent: true } });
+    expect(prisma.patientConsent.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ clinicId: "clinic-1", patientId: "patient-1" }) }),
+    );
+    vi.mocked(prisma.patientConsent.findFirst).mockResolvedValueOnce(null);
+    const no = await app.inject({ method: "GET", url: "/api/v1/voice/consents/patient-1", headers });
+    expect(no.json()).toEqual({ success: true, data: { hasConsent: false } });
+  });
+
+  it("returns hasConsent false for a patient whose consent belongs to another clinic", async () => {
+    const consents = [{ id: "consent-2", clinicId: "clinic-2", patientId: "patient-2" }];
+    vi.mocked(prisma.patientConsent.findFirst).mockImplementation((async (args: { where: { clinicId: string; patientId: string } }) =>
+      consents.find((c) => c.clinicId === args.where.clinicId && c.patientId === args.where.patientId) ?? null) as never);
+    const app = await buildApp();
+    const headers = { authorization: `Bearer ${createAccessToken("clinic-1")}`, "x-clinic-id": "clinic-1" };
+
+    const res = await app.inject({ method: "GET", url: "/api/v1/voice/consents/patient-2", headers });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ success: true, data: { hasConsent: false } });
+  });
+
+  it("rejects a blank patient id on GET /api/v1/voice/consents/:patientId with 400 and no database lookup", async () => {
+    const app = await buildApp();
+    const headers = { authorization: `Bearer ${createAccessToken("clinic-1")}`, "x-clinic-id": "clinic-1" };
+
+    const res = await app.inject({ method: "GET", url: "/api/v1/voice/consents/%20", headers });
+
+    expect(res.statusCode).toBe(400);
+    expect(prisma.patientConsent.findFirst).not.toHaveBeenCalled();
+  });
+
   it("creates an active clinic-scoped PatientConsent record via POST /api/v1/voice/consents", async () => {
     const now = new Date();
     const createdConsent = {

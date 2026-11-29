@@ -23,13 +23,6 @@ model Clinic {
   updatedAt DateTime @updatedAt
 }
 
-enum PatientSex {
-  female
-  male
-  other
-  prefer_not_to_say
-}
-
 model Patient {
   id            String      @id @default(cuid())
   clinicId      String
@@ -41,12 +34,12 @@ model Patient {
   patientConsents PatientConsent[]
   fullName      String
   dateOfBirth   DateTime?
-  sex           PatientSex?
+  sex           String? // female | male | other | prefer_not_to_say
   phone         String?
   email         String?
   addressLine   String?
   clinicalNotes String?
-  conditionTags String[]    @default([])
+  conditionTags Json    @default("[]") // string[]; DSQL has no array columns
   archivedAt    DateTime?
   createdAt     DateTime    @default(now())
   updatedAt     DateTime    @updatedAt
@@ -59,12 +52,6 @@ model Patient {
   @@index([clinicId, email])
 }
 
-enum NoteStatus {
-  draft
-  finalized
-  reopened
-}
-
 model Session {
   id                   String     @id @default(cuid())
   clinicId             String
@@ -75,13 +62,13 @@ model Session {
   exportRecords        ExportRecord[]
   startedAt            DateTime
   visitType            String
-  noteStatus           NoteStatus
+  noteStatus           String // draft | finalized | reopened
   finalNote            String?
   patientSummary       String?
   priorPlan            String?
   carryForwardContext  String?
   activeTemplateSnapshotLabel String?
-  activeTemplateSnapshotCategories String[] @default([])
+  activeTemplateSnapshotCategories Json @default("[]") // string[]; DSQL has no array columns
   activeTemplateSnapshotSource String?
   activeTemplateApplyMode String?
   createdAt            DateTime   @default(now())
@@ -107,7 +94,7 @@ model ProgressNote {
   plan         String?
   templateKey  String?
   templateSnapshotLabel String?
-  templateSnapshotCategories String[] @default([])
+  templateSnapshotCategories Json @default("[]") // string[]; DSQL has no array columns
   templateSnapshotSource String?
   templateApplyMode String?
   createdAt    DateTime @default(now())
@@ -166,20 +153,6 @@ model CustomTemplateCategoryLink {
   @@index([categoryId])
 }
 
-enum AppointmentStatus {
-  upcoming
-  completed
-  cancelled
-  missed
-}
-
-enum SyncStatus {
-  manual
-  synced
-  pending
-  failed
-}
-
 model Appointment {
   id                String           @id @default(cuid())
   clinicId          String
@@ -189,10 +162,10 @@ model Appointment {
   patientNameSnapshot String?
   scheduledAt       DateTime
   durationMinutes   Int
-  status            AppointmentStatus
+  status            String // upcoming | completed | cancelled | missed
   linkedSessionId   String?
   notes             String?
-  syncStatus        SyncStatus       @default(manual)
+  syncStatus        String       @default("manual") // manual | synced | pending | failed
   syncedAt          DateTime?
   googleEventId     String?
   createdAt         DateTime         @default(now())
@@ -313,22 +286,6 @@ model RefreshToken {
   @@index([clinicId, userId])
 }
 
-enum ExportRecordAction {
-  saved
-  shared
-  copied
-}
-
-enum ExportRecordType {
-  fullNote
-  patientSummary
-}
-
-enum ExportRecordFormat {
-  pdf
-  text
-}
-
 model ExportRecord {
   id               String             @id @default(cuid())
   clinicId         String
@@ -339,9 +296,9 @@ model ExportRecord {
   session          Session            @relation(fields: [sessionId, clinicId], references: [id, clinicId], onDelete: Restrict)
   exportedByUserId String
   exportedByUser   User               @relation(fields: [exportedByUserId, clinicId], references: [id, clinicId], onDelete: Restrict)
-  action           ExportRecordAction
-  type             ExportRecordType
-  format           ExportRecordFormat
+  action           String // saved | shared | share_opened | copied
+  type             String // fullNote | patientSummary
+  format           String // pdf | text
   fileStorageKey   String?
   fileSizeBytes    Int?
   fileStatus       String?            @default("pending")
@@ -389,20 +346,13 @@ model OtpState {
   @@index([clinicId, userId])
 }
 
-enum VoiceJobStatus {
-  queued
-  processing
-  succeeded
-  failed
-}
-
 model VoiceJob {
   id                     String         @id @default(cuid())
   clinicId               String
   patientId              String
   sessionId              String?
   uploadId               String
-  status                 VoiceJobStatus @default(queued)
+  status                 String @default("queued") // queued | processing | succeeded | failed
   stageState             String         @default("queued_transcription")
   audioUrl               String?
   storageKey             String?
@@ -427,14 +377,6 @@ model VoiceJob {
   @@index([clinicId, createdAt])
 }
 
-enum VoiceUploadStatus {
-  created
-  uploading
-  uploaded
-  completed
-  failed
-}
-
 model VoiceUpload {
   id             String            @id @default(cuid())
   clinicId       String
@@ -443,7 +385,7 @@ model VoiceUpload {
   storageKey     String
   mimeType       String
   fileSizeBytes  Int
-  status         VoiceUploadStatus @default(created)
+  status         String @default("created") // created | uploading | uploaded | completed | failed
   expiresAt      DateTime
   completedAt    DateTime?
   providerRequestId String?
@@ -494,4 +436,20 @@ model ReminderDispatch {
   @@index([clinicId, dispatchAt])
   @@index([clinicId, status])
   @@index([clinicId, appointmentId])
+}
+
+/// Fixed-window counters behind quotas and abuse limits: AI use per clinic
+/// per day, failed sign-ins per email, verification emails per account and
+/// in total. One row per key per window; the nightly retention sweep deletes
+/// rows past expiresAt, so the table stays small.
+model UsageCounter {
+  key         String
+  windowStart DateTime
+  count       Int      @default(0)
+  expiresAt   DateTime
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@id([key, windowStart])
+  @@index([expiresAt])
 }

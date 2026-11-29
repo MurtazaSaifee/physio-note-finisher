@@ -1,10 +1,7 @@
 import { prisma } from "../data/prismaClient.js";
 import { putObject } from "../infrastructure/s3/s3Client.js";
-import {
-  EXPORT_QUEUE,
-  requireQueueUrl,
-  sendPointerMessage,
-} from "../infrastructure/sqs/sqsQueues.js";
+import { createSqsJobSender, type JobSender } from "../infrastructure/jobs/jobDispatch.js";
+import { EXPORT_QUEUE } from "../infrastructure/sqs/sqsQueues.js";
 import { createLogger } from "../observability/logger.js";
 import { generateSoapPdfExport } from "../domain/exports/pdfExportService.js";
 
@@ -30,12 +27,10 @@ export interface ExportQueue {
   ): Promise<unknown>;
 }
 
-export function createSqsExportQueue(
-  queueUrl = EXPORT_QUEUE,
-) {
+/** An export queue that hands each job to `send` (SQS or the worker Lambda). */
+export function createDispatchingExportQueue(send: JobSender) {
   return {
     async add(name: string, data: unknown, opts?: { jobId?: string }) {
-      const targetQueueUrl = requireQueueUrl(queueUrl, "SQS_EXPORT_QUEUE_URL");
       const exportId =
         data &&
         typeof data === "object" &&
@@ -44,15 +39,16 @@ export function createSqsExportQueue(
           ? data.exportId
           : opts?.jobId?.replace(/-pdf$/, "");
       if (!exportId) {
-        throw new Error("exportId is required for SQS export queue messages");
+        throw new Error("exportId is required for export queue messages");
       }
-      const result = await sendPointerMessage(targetQueueUrl, {
-        jobType: name,
-        jobId: exportId,
-      });
+      const result = await send({ jobType: name, jobId: exportId });
       return { id: result.id ?? opts?.jobId ?? exportId };
     },
   };
+}
+
+export function createSqsExportQueue(queueUrl = EXPORT_QUEUE) {
+  return createDispatchingExportQueue(createSqsJobSender(queueUrl, "SQS_EXPORT_QUEUE_URL"));
 }
 
 export function createLocalExportQueue(): ExportQueue {
@@ -180,5 +176,27 @@ export async function processExportJob(data: ExportJobData): Promise<void> {
     clinicId,
     storageKey,
     sizeBytes: pdfBuffer.length,
+  });
+}
+
+/** Runs one export job from its pointer; finished exports are skipped. */
+export async function processExportPointer(jobType: string, jobId: string): Promise<void> {
+  if (jobType !== "generate_pdf") {
+    throw new Error(`Unknown export-generation job type: ${jobType}`);
+  }
+  const exportRecord = await prisma.exportRecord.findFirst({
+    where: { id: jobId },
+    select: { id: true, clinicId: true, sessionId: true, fileStatus: true },
+  });
+  if (!exportRecord) {
+    throw new Error(`Export record not found: ${jobId}`);
+  }
+  if (exportRecord.fileStatus === "succeeded" || exportRecord.fileStatus === "failed") {
+    return;
+  }
+  await processExportJob({
+    exportId: exportRecord.id,
+    clinicId: exportRecord.clinicId,
+    sessionId: exportRecord.sessionId,
   });
 }

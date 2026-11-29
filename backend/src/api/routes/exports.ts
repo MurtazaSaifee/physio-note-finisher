@@ -78,7 +78,7 @@ const exportRecordParamsSchema = patientParamsSchema.extend({
 });
 
 const createExportRecordSchema = z.object({
-  action: z.enum(["saved", "shared", "copied"]),
+  action: z.enum(["saved", "shared", "share_opened", "copied"]),
   type: z.enum(["fullNote", "patientSummary"]),
   format: z.enum(["pdf", "text"]),
 });
@@ -135,7 +135,10 @@ export function registerExportRoutes(
 	        });
 
         if (body.data.format === "pdf" && exportQueue) {
-          void enqueueExportGeneration(
+          // Awaited: on Lambda nothing runs after the response is sent, so a
+          // fire-and-forget enqueue could be lost. A failed enqueue marks the
+          // export failed; the record itself was already created.
+          await enqueueExportGeneration(
             exportQueue,
             data.id,
             authenticated.auth.clinicId,

@@ -1,9 +1,10 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Eye, EyeOff } from "lucide-react-native";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 import {
   KeyboardAvoidingView,
+  ScrollView,
   Platform,
   Pressable,
   StyleSheet,
@@ -12,11 +13,16 @@ import {
 } from "react-native";
 import { z } from "zod";
 import { useForgotPassword } from "../../features/auth/api/useForgotPassword";
-import { MeridianButton, MeridianCard, MeridianInput } from "../../features/ui/meridian/primitives";
+import {
+  MeridianButton,
+  MeridianCard,
+  MeridianInput,
+  type MeridianInputRef,
+} from "../../features/ui/meridian/primitives";
 import { meridian } from "../../features/ui/meridian/tokens";
 import { typography } from "../../features/ui/meridian/typography";
-import { getUserSafeErrorMessage } from "../../features/ui/userFacingErrors";
-import type { OtpSendResponse } from "../../../shared/contracts/auth";
+import { getCodeErrorMessage, getUserSafeErrorMessage } from "../../features/ui/userFacingErrors";
+import { PASSWORD_RULES_HINT, passwordProblem, type OtpSendResponse } from "../../../shared/contracts/auth";
 
 const initiateSchema = z.object({
   email: z.string().email("Enter a valid email address"),
@@ -24,7 +30,10 @@ const initiateSchema = z.object({
 
 const resetSchema = z.object({
   code: z.string().regex(/^\d{6}$/, "Enter the 6-digit code"),
-  newPassword: z.string().min(8, "Password must have at least 8 characters"),
+  newPassword: z.string().superRefine((value, ctx) => {
+    const problem = passwordProblem(value);
+    if (problem) ctx.addIssue({ code: z.ZodIssueCode.custom, message: problem });
+  }),
 });
 
 const OTP_RESEND_LIMIT = 3;
@@ -49,6 +58,7 @@ export function ForgotPasswordScreen({
   const [secondsRemaining, setSecondsRemaining] = useState(0);
   const [remainingResends, setRemainingResends] = useState(OTP_RESEND_LIMIT);
   const { initiate, reset } = useForgotPassword();
+  const newPasswordRef = useRef<MeridianInputRef>(null);
 
   const initiateForm = useForm<InitiateValues>({
     resolver: zodResolver(initiateSchema),
@@ -122,7 +132,9 @@ export function ForgotPasswordScreen({
       });
       onSuccess();
     } catch (e: any) {
-      setErrorMessage(getUserSafeErrorMessage(e));
+      setErrorMessage(getCodeErrorMessage(e));
+      // A wrong code stays in its box otherwise.
+      resetForm.setValue("code", "");
     }
   });
 
@@ -131,6 +143,11 @@ export function ForgotPasswordScreen({
       behavior={Platform.OS === "ios" ? "padding" : "height"}
       style={styles.container}
     >
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={styles.scrollContent}
+        keyboardShouldPersistTaps="handled"
+      >
       <MeridianCard>
         <View style={styles.header}>
           <Text style={styles.title}>Reset Password</Text>
@@ -183,14 +200,6 @@ export function ForgotPasswordScreen({
                 Enter your email address to enable Send Reset Code.
               </Text>
             ) : null}
-            <View style={styles.buttonContainer}>
-              <MeridianButton
-                label={initiate.isPending ? "Sending..." : "Send Reset Code"}
-                onPress={onInitiate}
-                disabled={initiate.isPending || !emailIsValid}
-                testID="forgotpassword-send-button"
-              />
-            </View>
           </View>
         ) : (
           <View>
@@ -204,6 +213,9 @@ export function ForgotPasswordScreen({
                     <MeridianInput
                       keyboardType="number-pad"
                       placeholder="000000"
+                      returnKeyType="next"
+                      submitBehavior="submit"
+                      onSubmitEditing={() => newPasswordRef.current?.focus()}
                       onBlur={onBlur}
                       onChangeText={(text) =>
                         onChange(text.replace(/\D/g, "").slice(0, 6))
@@ -237,7 +249,11 @@ export function ForgotPasswordScreen({
                         autoCapitalize="none"
                         autoCorrect={false}
                         secureTextEntry={!passwordVisible}
-                        placeholder="Minimum 8 characters"
+                        placeholder="New password"
+                        ref={newPasswordRef}
+                        returnKeyType="done"
+                        submitBehavior="submit"
+                        onSubmitEditing={() => void onReset()}
                         onBlur={onBlur}
                         onChangeText={onChange}
                         value={value}
@@ -258,8 +274,12 @@ export function ForgotPasswordScreen({
                         )}
                       </Pressable>
                     </View>
-                    {fieldState.error && (
+                    {fieldState.error ? (
                       <Text style={styles.validationError}>{fieldState.error.message}</Text>
+                    ) : (
+                      <Text style={styles.actionHint} testID="forgotpassword-password-rules">
+                        {PASSWORD_RULES_HINT}
+                      </Text>
                     )}
                   </View>
                 )}
@@ -284,12 +304,6 @@ export function ForgotPasswordScreen({
               <Text style={styles.resendMeta}>
                 {remainingResends} of {OTP_RESEND_LIMIT} resends remaining
               </Text>
-              <MeridianButton
-                label={reset.isPending ? "Resetting..." : "Reset Password"}
-                onPress={onReset}
-                disabled={reset.isPending}
-                testID="forgotpassword-reset-button"
-              />
             </View>
           </View>
         )}
@@ -302,13 +316,43 @@ export function ForgotPasswordScreen({
           testID="forgotpassword-back-button"
         />
       </MeridianCard>
+      </ScrollView>
+      <View style={styles.footer}>
+        {step === "initiate" ? (
+          <MeridianButton
+            label={initiate.isPending ? "Sending..." : "Send Reset Code"}
+            onPress={onInitiate}
+            disabled={initiate.isPending || !emailIsValid}
+            testID="forgotpassword-send-button"
+          />
+        ) : (
+          <MeridianButton
+            label={reset.isPending ? "Resetting..." : "Reset Password"}
+            onPress={onReset}
+            disabled={reset.isPending}
+            testID="forgotpassword-reset-button"
+          />
+        )}
+      </View>
     </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
+    flex: 1,
     width: "100%",
+  },
+  scroll: {
+    flex: 1,
+  },
+  scrollContent: {
+    paddingBottom: meridian.spacing.md,
+  },
+  // Outside the ScrollView so the main button stays above the keyboard.
+  footer: {
+    paddingTop: meridian.spacing.sm,
+    paddingBottom: meridian.spacing.xl,
   },
   header: {
     marginBottom: meridian.spacing.lg,
@@ -352,7 +396,12 @@ const styles = StyleSheet.create({
     paddingVertical: meridian.spacing.sm,
   },
   eyeButton: {
-    padding: meridian.spacing.xs,
+    // Full row height and 48 wide: the icon alone was a 28dp target.
+    alignSelf: "stretch",
+    minWidth: meridian.touchTarget.hit,
+    marginRight: -meridian.spacing.md,
+    alignItems: "center",
+    justifyContent: "center",
   },
   passwordRowError: {
     borderColor: meridian.color.destructive,
@@ -428,6 +477,11 @@ function applyOtpSendResult(
     callbacks.onError(
       `Wait ${result.retryAfterSeconds ?? 60}s before requesting another code.`,
     );
+    return;
+  }
+
+  if (result.error === "otp_daily_limit_reached") {
+    callbacks.onError("Too many codes have been sent to this email today. Try again tomorrow.");
     return;
   }
 

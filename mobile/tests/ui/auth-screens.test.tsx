@@ -102,6 +102,13 @@ beforeEach(() => {
   authHookState.sendOtp.mutateAsync.mockReset().mockResolvedValue(undefined);
 });
 
+function isInsideScrollView(node: { parent: any }): boolean {
+  for (let current = node.parent; current; current = current.parent) {
+    if (current.type === "ScrollView") return true;
+  }
+  return false;
+}
+
 describe("Auth Screens UI", () => {
   it("keeps Sign In content-height sized and leaves branding to the shared auth shell", async () => {
     const renderer = await render(
@@ -115,6 +122,15 @@ describe("Auth Screens UI", () => {
   });
 
   describe("SignInScreen", () => {
+    it("tells the clinician when the session ended and shows no notice otherwise", async () => {
+      const withNotice = await render(
+        <SignInScreen onSubmit={vi.fn()} onForgotPassword={vi.fn()} notice="Your session ended. Sign in to continue." />,
+      );
+      expect(withNotice.root.findByProps({ testID: "signin-session-notice" })).toBeTruthy();
+      const without = await render(<SignInScreen onSubmit={vi.fn()} onForgotPassword={vi.fn()} />);
+      expect(without.root.findAllByProps({ testID: "signin-session-notice" })).toHaveLength(0);
+    });
+
     it("submits when the password field uses the keyboard action", async () => {
       const onSubmit = vi.fn().mockResolvedValue(undefined);
       const renderer = await render(
@@ -270,6 +286,13 @@ describe("Auth Screens UI", () => {
   });
 
   describe("SignUpScreen", () => {
+    it("keeps Create Account outside the scrolling form so the keyboard cannot hide it", async () => {
+      const renderer = await render(
+        <SignUpScreen onOtpRequired={vi.fn()} onBackToSignIn={vi.fn()} />,
+      );
+      expect(isInsideScrollView(renderer.root.findByProps({ testID: "signup-submit-button" }))).toBe(false);
+    });
+
     it("renders signup form with correct fields", async () => {
       const renderer = await render(
         <SignUpScreen onOtpRequired={vi.fn()} onBackToSignIn={vi.fn()} />
@@ -334,7 +357,7 @@ describe("Auth Screens UI", () => {
         firstNameInput.props.onChangeText("Ada");
         lastNameInput.props.onChangeText("Lovelace");
         emailInput.props.onChangeText("ada@example.com");
-        revealedPasswordInput.props.onChangeText("password123");
+        revealedPasswordInput.props.onChangeText("correct horse battery");
       });
 
       expect(
@@ -371,7 +394,7 @@ describe("Auth Screens UI", () => {
         firstNameInput.props.onChangeText("Ada");
         lastNameInput.props.onChangeText("Lovelace");
         emailInput.props.onChangeText("ada@example.com");
-        passwordInput.props.onChangeText("password123");
+        passwordInput.props.onChangeText("correct horse battery");
         renderer.root
           .findByProps({ testID: "signup-data-handling-acknowledgement-checkbox" })
           .props.onPress();
@@ -400,7 +423,7 @@ describe("Auth Screens UI", () => {
         firstNameInput.props.onChangeText("Ada");
         lastNameInput.props.onChangeText("Lovelace");
         emailInput.props.onChangeText("ada@example.com");
-        passwordInput.props.onChangeText("password123");
+        passwordInput.props.onChangeText("correct horse battery");
         renderer.root
           .findByProps({ testID: "signup-data-handling-acknowledgement-checkbox" })
           .props.onPress();
@@ -435,7 +458,7 @@ describe("Auth Screens UI", () => {
         firstNameInput.props.onChangeText("Ada");
         lastNameInput.props.onChangeText("Lovelace");
         emailInput.props.onChangeText("ada@example.com");
-        passwordInput.props.onChangeText("password123");
+        passwordInput.props.onChangeText("correct horse battery");
         renderer.root
           .findByProps({ testID: "signup-data-handling-acknowledgement-checkbox" })
           .props.onPress();
@@ -447,6 +470,95 @@ describe("Auth Screens UI", () => {
 
       const text = collectText(renderer.toJSON());
       expect(text).toContain("Email already registered");
+      expect(text).not.toContain("Something went wrong. Please try again.");
+    });
+
+    it("states the password rules up front, moves through fields with Next and submits on Done", async () => {
+      const onOtpRequired = vi.fn();
+      const renderer = await render(
+        <SignUpScreen onOtpRequired={onOtpRequired} onBackToSignIn={vi.fn()} />,
+      );
+      expect(collectText(renderer.toJSON())).toContain(
+        "Use at least 12 characters and choose a password that is harder to guess.",
+      );
+      const password = () => renderer.root.findByProps({ testID: "signup-password-input" });
+      expect(findInputByPlaceholder(renderer, "Ada").props.returnKeyType).toBe("next");
+      expect(password().props.returnKeyType).toBe("done");
+
+      await act(async () => {
+        findInputByPlaceholder(renderer, "Ada").props.onChangeText("Ada");
+        findInputByPlaceholder(renderer, "Lovelace").props.onChangeText("Lovelace");
+        findInputByPlaceholder(renderer, "name@clinic.com").props.onChangeText("ada@example.com");
+        password().props.onChangeText("correct horse battery");
+        renderer.root
+          .findByProps({ testID: "signup-data-handling-acknowledgement-checkbox" })
+          .props.onPress();
+      });
+      await act(async () => {
+        await password().props.onSubmitEditing();
+      });
+      expect(onOtpRequired).toHaveBeenCalledWith("clinician@example.com");
+    });
+
+    it("keeps the typed name and email when coming back, and offers Enter your code for a taken email", async () => {
+      authHookState.signup.mutateAsync.mockRejectedValueOnce(new Error("Email already registered"));
+      const onOtpRequired = vi.fn();
+      const first = await render(<SignUpScreen onOtpRequired={onOtpRequired} onBackToSignIn={vi.fn()} />);
+      await act(async () => {
+        findInputByPlaceholder(first, "Ada").props.onChangeText("Ada");
+        findInputByPlaceholder(first, "Lovelace").props.onChangeText("Lovelace");
+        findInputByPlaceholder(first, "name@clinic.com").props.onChangeText("ada@example.com");
+        first.root.findByProps({ testID: "signup-password-input" }).props.onChangeText("correct horse battery");
+        first.root.findByProps({ testID: "signup-data-handling-acknowledgement-checkbox" }).props.onPress();
+      });
+      await act(async () => {
+        await first.root.findByProps({ testID: "signup-submit-button" }).props.onPress();
+      });
+      await act(async () => {
+        first.root.findByProps({ testID: "signup-enter-code-button" }).props.onPress();
+      });
+      expect(onOtpRequired).toHaveBeenCalledWith("ada@example.com");
+
+      // A successful sign-up that is then backed out of keeps the details (not the password).
+      await act(async () => {
+        await first.root.findByProps({ testID: "signup-submit-button" }).props.onPress();
+      });
+      const again = await render(<SignUpScreen onOtpRequired={vi.fn()} onBackToSignIn={vi.fn()} />);
+      expect(findInputByPlaceholder(again, "Ada").props.value).toBe("Ada");
+      expect(findInputByPlaceholder(again, "name@clinic.com").props.value).toBe("ada@example.com");
+      expect(again.root.findByProps({ testID: "signup-password-input" }).props.value).toBe("");
+    });
+
+    it("shows the invitation-only message when sign-up is not allowed", async () => {
+      authHookState.signup.mutateAsync.mockRejectedValueOnce(new Error("Sign-up is by invitation only"));
+
+      const renderer = await render(
+        <SignUpScreen onOtpRequired={vi.fn()} onBackToSignIn={vi.fn()} />
+      );
+
+      const firstNameInput = findInputByPlaceholder(renderer, "Ada");
+      const lastNameInput = findInputByPlaceholder(renderer, "Lovelace");
+      const emailInput = findInputByPlaceholder(renderer, "name@clinic.com");
+      const passwordInput = renderer.root.findByProps({
+        testID: "signup-password-input",
+      });
+
+      await act(async () => {
+        firstNameInput.props.onChangeText("Ada");
+        lastNameInput.props.onChangeText("Lovelace");
+        emailInput.props.onChangeText("ada@example.com");
+        passwordInput.props.onChangeText("correct horse battery");
+        renderer.root
+          .findByProps({ testID: "signup-data-handling-acknowledgement-checkbox" })
+          .props.onPress();
+      });
+
+      await act(async () => {
+        await renderer.root.findByProps({ testID: "signup-submit-button" }).props.onPress();
+      });
+
+      const text = collectText(renderer.toJSON());
+      expect(text).toContain("Sign-up is by invitation only");
       expect(text).not.toContain("Something went wrong. Please try again.");
     });
 

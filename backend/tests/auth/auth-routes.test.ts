@@ -47,7 +47,7 @@ describe("auth routes", () => {
   it("POST /api/v1/auth/login returns access and refresh tokens with user", async () => {
     const repository = createInMemoryAuthRepository();
     const app = await buildAuthTestApp(repository);
-    const passwordHash = await hashUserPassword("Passw0rd!");
+    const passwordHash = await hashUserPassword("Clinic notes 2026!");
 
     repository.usersByEmail.set("clinician@example.com", {
       id: "user-1",
@@ -64,7 +64,7 @@ describe("auth routes", () => {
       url: "/api/v1/auth/login",
       payload: {
         email: "clinician@example.com",
-        password: "Passw0rd!",
+        password: "Clinic notes 2026!",
       },
     });
 
@@ -95,7 +95,7 @@ describe("auth routes", () => {
           firstName: "Mira",
           lastName: "Shah",
           email: "Mira.Shah@example.com",
-          password: "Passw0rd!",
+          password: "Clinic notes 2026!",
           acknowledgementVersion: "2026-07-17",
         },
       });
@@ -141,7 +141,7 @@ describe("auth routes", () => {
         firstName: "Mira",
         lastName: "Shah",
         email: "mira.shah@example.com",
-        password: "Passw0rd!",
+        password: "Clinic notes 2026!",
         acknowledgementVersion: "2026-07-17",
       },
     });
@@ -174,7 +174,7 @@ describe("auth routes", () => {
           firstName: "Mira",
           lastName: "Shah",
           email: "mira.shah@example.com",
-          password: "Passw0rd!",
+          password: "Clinic notes 2026!",
           acknowledgementVersion: "2026-07-17",
         },
       });
@@ -216,7 +216,7 @@ describe("auth routes", () => {
         firstName: "Mira",
         lastName: "Shah",
         email: "mira.shah@example.com",
-        password: "Passw0rd!",
+        password: "Clinic notes 2026!",
         acknowledgementVersion: "2026-07-17",
       },
     });
@@ -250,7 +250,7 @@ describe("auth routes", () => {
         firstName: "Mira",
         lastName: "Shah",
         email: "mira.shah@example.com",
-        password: "Passw0rd!",
+        password: "Clinic notes 2026!",
         acknowledgementVersion: "2026-07-17",
       },
     });
@@ -303,7 +303,7 @@ describe("auth routes", () => {
         firstName: "Mira",
         lastName: "Shah",
         email: "mira.shah@example.com",
-        password: "Passw0rd!",
+        password: "Clinic notes 2026!",
         acknowledgementVersion: "2026-07-17",
       },
     });
@@ -337,7 +337,7 @@ describe("auth routes", () => {
   it("POST /api/v1/auth/login requires email verification after valid credentials without exposing other accounts", async () => {
     const repository = createInMemoryAuthRepository();
     const app = await buildAuthTestApp(repository);
-    const passwordHash = await hashUserPassword("Passw0rd!");
+    const passwordHash = await hashUserPassword("Clinic notes 2026!");
 
     repository.usersByEmail.set("clinician@example.com", {
       id: "user-1",
@@ -354,7 +354,7 @@ describe("auth routes", () => {
       url: "/api/v1/auth/login",
       payload: {
         email: "clinician@example.com",
-        password: "Passw0rd!",
+        password: "Clinic notes 2026!",
       },
     });
 
@@ -421,7 +421,7 @@ describe("auth routes", () => {
         firstName: "Mira",
         lastName: "Shah",
         email: "mira.shah@example.com",
-        password: "Passw0rd!",
+        password: "Clinic notes 2026!",
         acknowledgementVersion: "2026-07-17",
       },
     });
@@ -459,7 +459,7 @@ describe("auth routes", () => {
   it("refresh token rotates and previous token is marked revokedAt", async () => {
     const repository = createInMemoryAuthRepository();
     const app = await buildAuthTestApp(repository);
-    const passwordHash = await hashUserPassword("Passw0rd!");
+    const passwordHash = await hashUserPassword("Clinic notes 2026!");
 
     repository.usersByEmail.set("clinician@example.com", {
       id: "user-1",
@@ -476,7 +476,7 @@ describe("auth routes", () => {
       url: "/api/v1/auth/login",
       payload: {
         email: "clinician@example.com",
-        password: "Passw0rd!",
+        password: "Clinic notes 2026!",
       },
     });
 
@@ -515,7 +515,7 @@ describe("auth routes", () => {
   it("allows exactly one parallel rotation of the same refresh token", async () => {
     const repository = createInMemoryAuthRepository();
     const app = await buildAuthTestApp(repository);
-    const passwordHash = await hashUserPassword("Passw0rd!");
+    const passwordHash = await hashUserPassword("Clinic notes 2026!");
 
     repository.usersByEmail.set("clinician@example.com", {
       id: "user-1",
@@ -532,7 +532,7 @@ describe("auth routes", () => {
       url: "/api/v1/auth/login",
       payload: {
         email: "clinician@example.com",
-        password: "Passw0rd!",
+        password: "Clinic notes 2026!",
       },
     });
     const refreshToken = loginResponse.json().refreshToken as string;
@@ -594,7 +594,7 @@ describe("auth routes", () => {
   it("POST /api/v1/auth/refresh refuses to rotate a token after email verification is revoked", async () => {
     const repository = createInMemoryAuthRepository();
     const app = await buildAuthTestApp(repository);
-    const passwordHash = await hashUserPassword("Passw0rd!");
+    const passwordHash = await hashUserPassword("Clinic notes 2026!");
     const user = {
       id: "user-1",
       clinicId: "clinic-1",
@@ -610,7 +610,7 @@ describe("auth routes", () => {
     const login = await app.inject({
       method: "POST",
       url: "/api/v1/auth/login",
-      payload: { email: user.email, password: "Passw0rd!" },
+      payload: { email: user.email, password: "Clinic notes 2026!" },
     });
     const refreshToken = login.json().refreshToken as string;
     user.emailVerified = false;
@@ -632,7 +632,7 @@ describe("auth routes", () => {
   it("logout revokes active refresh token and bumps token version", async () => {
     const repository = createInMemoryAuthRepository();
     const app = await buildAuthTestApp(repository);
-    const passwordHash = await hashUserPassword("Passw0rd!");
+    const passwordHash = await hashUserPassword("Clinic notes 2026!");
 
     repository.usersByEmail.set("clinician@example.com", {
       id: "user-1",
@@ -649,7 +649,7 @@ describe("auth routes", () => {
       url: "/api/v1/auth/login",
       payload: {
         email: "clinician@example.com",
-        password: "Passw0rd!",
+        password: "Clinic notes 2026!",
       },
     });
 

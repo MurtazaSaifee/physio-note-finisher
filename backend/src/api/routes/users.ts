@@ -3,6 +3,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 
 import {
+  newPasswordSchema,
   ProfileUpdateSchema,
   type ProfileUpdateRequest,
 } from "../../../../shared/contracts/auth.js";
@@ -22,7 +23,7 @@ import {
 
 const passwordChangeSchema = z.object({
   currentPassword: z.string().min(1),
-  newPassword: z.string().min(8).max(128),
+  newPassword: newPasswordSchema,
 });
 
 function sendInvalidPayload(reply: FastifyReply): FastifyReply {

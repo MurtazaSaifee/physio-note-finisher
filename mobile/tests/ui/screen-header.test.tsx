@@ -49,7 +49,11 @@ describe("MeridianScreenHeader", () => {
       renderer = TestRenderer.create(<MeridianBackButton onPress={() => undefined} />);
     });
 
-    const pressable = renderer?.root.findByType("Pressable");
-    expect(pressable?.props.hitSlop).toBe(4);
+    if (!renderer) throw new Error("Failed to render");
+    const pressable = renderer.root.findByType("Pressable");
+    const style = Object.assign({}, ...pressable.props.style({ pressed: false }).filter(Boolean));
+    // 44 visible + 2 on each side = 48.
+    expect(style.width).toBe(44);
+    expect(pressable.props.hitSlop).toBe(2);
   });
 });

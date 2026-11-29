@@ -40,7 +40,7 @@ function mockGoogleApis(): {
   const setCredentialsMock = vi.fn();
   const calendarListMock = vi.fn();
 
-  vi.doMock("googleapis", () => ({
+  vi.doMock("../../src/domain/google-calendar/googleSdk.js", () => ({
     google: {
       auth: {
         OAuth2: vi.fn().mockImplementation(function () { return ({
@@ -85,7 +85,7 @@ function mockGoogleApis(): {
 
 afterEach(() => {
   vi.clearAllMocks();
-  vi.doUnmock("googleapis");
+  vi.doUnmock("../../src/domain/google-calendar/googleSdk.js");
 });
 
 describe("googleCalendarAuthService", () => {

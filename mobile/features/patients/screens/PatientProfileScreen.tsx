@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useCallback, useMemo, useRef, useState } from "react";
 import {
   Alert,
   Pressable,
@@ -8,6 +8,7 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useBackGuard } from "../../ui/backGuard";
 import { meridian } from "../../ui/meridian/tokens";
 import { typography } from "../../ui/meridian/typography";
 import { MeridianCard, MeridianButton, MeridianEmptyState, MeridianInput, MeridianRow, MeridianStatusPill, MeridianChip } from "../../ui/meridian/primitives";
@@ -21,13 +22,18 @@ import type {
 import { TimelineCard } from "../components/TimelineCard";
 import {
   useArchivePatient,
+  useErasePatient,
   usePatientProfile,
   usePatientTimeline,
   useUpdatePatient,
 } from "../hooks/usePatients";
 import { useExportRecords } from "../../exports/hooks/useExportRecords";
 import { useDebouncedValue } from "../../search/useDebouncedValue";
+import { formatClinicalDate, formatClinicalDateTime } from "../../ui/formatClinicalDate";
 import { getUserSafeAlertCopy } from "../../ui/userFacingErrors";
+
+// Wide enough for details and actions side by side (a tablet in landscape).
+const PROFILE_COLUMNS_MIN_WIDTH = 720;
 
 type PatientSexDraft =
   | ""
@@ -40,6 +46,10 @@ type PatientProfileScreenProps = {
   patientId?: string;
   clinicId?: string;
   onBack?: () => void;
+  /** One polite line shown under the header, e.g. after leaving a recap. */
+  notice?: string;
+  /** Where to go once the patient is deleted; defaults to onBack. */
+  onDeleted?: () => void;
   onStartNewSession?: (patientId: string) => void;
   onOpenSession?: (patientId: string, sessionId: string) => void;
   onOpenFinalizedRecord?: (patientId: string, sessionId: string) => void;
@@ -121,6 +131,8 @@ export function PatientProfileScreen({
   patientId,
   clinicId,
   onBack,
+  notice,
+  onDeleted,
   onStartNewSession,
   onOpenSession,
   onOpenFinalizedRecord,
@@ -132,6 +144,7 @@ export function PatientProfileScreen({
   const exportRecordsQuery = useExportRecords(patientId, clinicId);
   const updatePatient = useUpdatePatient();
   const archivePatient = useArchivePatient();
+  const erasePatient = useErasePatient();
 
   const [draft, setDraft] = useState<ProfileDraft>({
     fullName: "",
@@ -143,7 +156,12 @@ export function PatientProfileScreen({
     clinicalNotes: "",
   });
   const [showEdit, setShowEdit] = useState(false);
-  const scrollViewRef = useRef<ScrollView | null>(null);
+  const [showDetails, setShowDetails] = useState(false);
+  const [archivedNotice, setArchivedNotice] = useState("");
+  // Measured, not the window: in a two-pane layout this screen is only part of it.
+  const [contentWidth, setContentWidth] = useState(0);
+  const useColumns = contentWidth >= PROFILE_COLUMNS_MIN_WIDTH;
+  const scrollViewRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const hasInitialized = useRef(false);
   const previousPatientIdRef = useRef(patientId);
 
@@ -151,6 +169,8 @@ export function PatientProfileScreen({
     previousPatientIdRef.current = patientId;
     hasInitialized.current = false;
     setShowEdit(false);
+    setShowDetails(false);
+    setArchivedNotice("");
   }
 
   if (profileQuery.data && !hasInitialized.current) {
@@ -164,6 +184,34 @@ export function PatientProfileScreen({
   const latestEditableSession = timelineQuery.data?.items.find(
     (item) => item.noteStatus === "draft" || item.noteStatus === "reopened",
   );
+
+  // Finalized notes are listed once, under Clinical Records; this list is for the rest.
+  const openNotes = (timelineQuery.data?.items ?? []).filter(
+    (item) => item.noteStatus !== "finalized",
+  );
+
+  const lastFinalized = [...(timelineQuery.data?.items ?? [])]
+    .filter((item) => item.noteStatus === "finalized")
+    .sort((a, b) => new Date(b.sessionDate).getTime() - new Date(a.sessionDate).getTime())[0];
+
+  const isEditDirty =
+    showEdit &&
+    Boolean(profileQuery.data) &&
+    JSON.stringify(draft) !== JSON.stringify(draftFromProfile(profileQuery.data as PatientProfileResponse));
+  const [showDiscardEdit, setShowDiscardEdit] = useState(false);
+  const askDiscardEdit = useCallback(() => {
+    setShowDiscardEdit(true);
+    return true;
+  }, []);
+  useBackGuard(isEditDirty ? askDiscardEdit : null);
+  const handleHeaderBack = isEditDirty ? askDiscardEdit : onBack;
+
+  function discardEditsAndLeave(): void {
+    if (profileQuery.data) setDraft(draftFromProfile(profileQuery.data));
+    setShowEdit(false);
+    setShowDiscardEdit(false);
+    onBack?.();
+  }
 
   async function handleSave(): Promise<void> {
     if (!patientId || !canSave) {
@@ -191,10 +239,43 @@ export function PatientProfileScreen({
         patientId,
         archived: !archived,
       });
+      setArchivedNotice(archived ? "Patient restored." : "Patient archived.");
     } catch (err) {
       const alertCopy = getUserSafeAlertCopy(err);
       Alert.alert(alertCopy.title, alertCopy.message);
     }
+  }
+
+  async function handleErase(): Promise<void> {
+    const fullName = profileQuery.data?.fullName;
+    if (!patientId || !fullName) {
+      return;
+    }
+
+    try {
+      await erasePatient.mutateAsync({ patientId, confirmFullName: fullName });
+      Alert.alert("Patient deleted", `${fullName} and all their records have been deleted.`);
+      (onDeleted ?? onBack)?.();
+    } catch (err) {
+      const alertCopy = getUserSafeAlertCopy(err);
+      Alert.alert(alertCopy.title, alertCopy.message);
+    }
+  }
+
+  function confirmErase(): void {
+    const fullName = profileQuery.data?.fullName ?? "this patient";
+    Alert.alert(
+      `Delete ${fullName} permanently?`,
+      "This deletes the profile, every session and note, the recordings and the exported PDFs. It cannot be undone.\n\nUse this when the patient asks for their data to be deleted. Database backups keep a copy for up to 14 days, then it is gone.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete permanently",
+          style: "destructive",
+          onPress: () => void handleErase(),
+        },
+      ],
+    );
   }
 
   function confirmArchive(): void {
@@ -228,17 +309,46 @@ export function PatientProfileScreen({
   }
 
   return (
+    <View style={styles.root}>
     <ScrollView
       ref={scrollViewRef}
       style={styles.scrollView}
       contentContainerStyle={[styles.screen, { paddingBottom: meridian.spacing.xl + insets.bottom }]}
       keyboardShouldPersistTaps="handled"
+      onLayout={(event) => setContentWidth(event.nativeEvent.layout.width)}
     >
       <MeridianScreenHeader
         title="Patient Profile"
         subtitle="Minimal identity, contact, and continuity context."
-        {...(onBack ? { onBack, backTestID: "patient-profile-back-button" } : {})}
+        {...(handleHeaderBack ? { onBack: handleHeaderBack, backTestID: "patient-profile-back-button" } : {})}
       />
+      {notice ? (
+        <Text style={styles.sectionLabel} accessibilityLiveRegion="polite" testID="patient-profile-notice">
+          {notice}
+        </Text>
+      ) : null}
+      {archivedNotice ? (
+        <Text style={styles.sectionLabel} accessibilityLiveRegion="polite" testID="patient-profile-archive-notice">
+          {archivedNotice}
+        </Text>
+      ) : null}
+      {showDiscardEdit && isEditDirty ? (
+        <View style={styles.surfaceSection} testID="patient-profile-discard-card">
+          <Text style={styles.sectionLabel}>Discard your edits?</Text>
+          <MeridianButton
+            label="Keep editing"
+            variant="secondary"
+            onPress={() => setShowDiscardEdit(false)}
+            testID="patient-profile-keep-editing-button"
+          />
+          <MeridianButton
+            label="Discard changes"
+            variant="destructive"
+            onPress={discardEditsAndLeave}
+            testID="patient-profile-discard-button"
+          />
+        </View>
+      ) : null}
 
       <View style={styles.surfaceSection}>
         {profileQuery.isLoading ? (
@@ -254,7 +364,39 @@ export function PatientProfileScreen({
               </View>
               <MeridianStatusPill status={archived ? "archived" : "neutral"} label={archived ? "Archived" : "Active"} />
             </View>
+            <Text style={styles.metaText} testID="patient-profile-summary-line">
+              {[
+                profileQuery.data.dateOfBirth
+                  ? `Born ${formatClinicalDate(profileQuery.data.dateOfBirth) ?? profileQuery.data.dateOfBirth}`
+                  : "Born: not set",
+                profileQuery.data.phone
+                  ? `phone ends ${profileQuery.data.phone.replace(/\D/g, "").slice(-4)}`
+                  : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </Text>
+            {lastFinalized ? (
+              <Text style={styles.metaText} testID="patient-profile-last-visit-line">
+                {`Last visit ${formatClinicalDate(lastFinalized.sessionDate) ?? ""}`}
+              </Text>
+            ) : null}
+            {archived ? (
+              <Text style={styles.metaText} testID="patient-profile-archived-line">
+                This patient is archived.
+              </Text>
+            ) : null}
+            <MeridianButton
+              label={showDetails ? "Hide details" : "Details"}
+              variant="ghost"
+              onPress={() => setShowDetails((current) => !current)}
+              testID="patient-profile-details-toggle-button"
+            />
 
+            <View style={[styles.profileColumns, useColumns && styles.profileColumnsWide]}>
+            <View style={[styles.profileColumn, useColumns && styles.profileColumnWide]}>
+            {showDetails ? (
+            <>
             <View style={styles.infoRow}>
               <InfoCard label="Date of birth" value={profileQuery.data.dateOfBirth ?? "Not set"} />
               <InfoCard label="Sex" value={profileQuery.data.sex ?? "Not set"} />
@@ -284,34 +426,13 @@ export function PatientProfileScreen({
                 ))}
               </View>
             ) : null}
-            <View style={styles.buttonStack}>
-              {latestEditableSession ? (
-                <MeridianButton
-                  label="Resume latest draft"
-                  variant="primary"
-                  onPress={() =>
-                    onOpenSession?.(
-                      latestEditableSession.patientId,
-                      latestEditableSession.id,
-                    )
-                  }
-                  testID="patient-profile-resume-latest-draft-button"
-                />
-              ) : null}
-              <MeridianButton
-                label="Start documentation"
-                variant={latestEditableSession ? "secondary" : "primary"}
-                onPress={() => {
-                  if (patientId) {
-                    onStartNewSession?.(patientId);
-                  }
-                }}
-                disabled={!patientId}
-                testID="patient-profile-new-session-button"
-              />
+            </>
+            ) : null}
+            </View>
+            <View style={[styles.buttonStack, useColumns && styles.profileColumnWide]}>
               <MeridianRow
-                title="View history"
-                subtitle="Review prior sessions and finalized notes."
+                title="Jump to notes"
+                subtitle="Go to prior sessions and finalized notes."
                 onPress={() => scrollViewRef.current?.scrollToEnd({ animated: true })}
                 testID="patient-profile-view-history-row"
                 trailingLabel="Open"
@@ -334,6 +455,7 @@ export function PatientProfileScreen({
                 testID="patient-profile-edit-row"
                 trailingLabel="Open"
               />
+            </View>
             </View>
           </>
         ) : (
@@ -416,7 +538,7 @@ export function PatientProfileScreen({
                   ? "Restore patient"
                   : "Archive patient"
             }
-            variant="destructive"
+            variant="secondary"
             onPress={() => {
               if (archived) {
                 void handleArchiveToggle();
@@ -427,6 +549,19 @@ export function PatientProfileScreen({
             disabled={archivePatient.isPending}
             testID="patient-profile-archive-button"
           />
+
+          {archived ? (
+            <View style={styles.permanentZone}>
+              <Text style={styles.sectionLabel}>Permanent</Text>
+              <MeridianButton
+                label={erasePatient.isPending ? "Deleting..." : "Delete permanently"}
+                variant="destructive"
+                onPress={confirmErase}
+                disabled={erasePatient.isPending || archivePatient.isPending}
+                testID="patient-profile-erase-button"
+              />
+            </View>
+          ) : null}
         </View>
         </View>
       ) : null}
@@ -442,8 +577,9 @@ export function PatientProfileScreen({
         />
       </View>
 
+      {timelineQuery.isLoading || timelineQuery.isError || openNotes.length > 0 ? (
       <View style={styles.surfaceSection}>
-        <Text style={styles.sectionLabel}>Session timeline</Text>
+        <Text style={styles.sectionLabel}>Open notes</Text>
         {timelineQuery.isLoading ? (
           <Text style={styles.emptyText}>Loading timeline...</Text>
         ) : timelineQuery.isError ? (
@@ -460,9 +596,9 @@ export function PatientProfileScreen({
             )}
             testID="patient-profile-timeline-error"
           />
-        ) : timelineQuery.data?.items.length ? (
+        ) : openNotes.length ? (
           <View style={styles.timelineList}>
-            {timelineQuery.data.items.map((item, index) => (
+            {openNotes.map((item, index) => (
               <TimelineCard
                 key={item.id}
                 item={item}
@@ -479,10 +615,50 @@ export function PatientProfileScreen({
             ))}
           </View>
         ) : (
-          <Text style={styles.emptyText}>No sessions recorded yet.</Text>
+          null
         )}
       </View>
+      ) : null}
     </ScrollView>
+    <View style={styles.actionBar} testID="patient-profile-action-bar">
+      {archived ? (
+        <View style={styles.actionBarItem}>
+          <MeridianButton
+            label={archivePatient.isPending ? "Updating..." : "Restore patient"}
+            variant="primary"
+            onPress={() => void handleArchiveToggle()}
+            disabled={archivePatient.isPending}
+            testID="patient-profile-restore-button"
+          />
+        </View>
+      ) : null}
+      {latestEditableSession && !archived ? (
+        <View style={styles.actionBarItem}>
+          <MeridianButton
+            label="Resume latest draft"
+            variant="primary"
+            onPress={() =>
+              onOpenSession?.(latestEditableSession.patientId, latestEditableSession.id)
+            }
+            testID="patient-profile-resume-latest-draft-button"
+          />
+        </View>
+      ) : null}
+      <View style={styles.actionBarItem}>
+        <MeridianButton
+          label="Start documentation"
+          variant={latestEditableSession || archived ? "secondary" : "primary"}
+          onPress={() => {
+            if (patientId) {
+              onStartNewSession?.(patientId);
+            }
+          }}
+          disabled={!patientId}
+          testID="patient-profile-new-session-button"
+        />
+      </View>
+    </View>
+    </View>
   );
 }
 
@@ -512,11 +688,15 @@ function ClinicalRecordsSection({
 
   const exportRecordMap = useMemo(() => {
     const records = exportRecordsQuery.data?.records ?? [];
-    const map = new Map<string, { saved: boolean; shared: boolean }>();
+    const map = new Map<string, { saved: boolean; shared: boolean; sharedAt: string | null }>();
     for (const record of records) {
-      const existing = map.get(record.sessionId) ?? { saved: false, shared: false };
+      const existing = map.get(record.sessionId) ?? { saved: false, shared: false, sharedAt: null };
       if (record.action === "saved") existing.saved = true;
-      if (record.action === "shared") existing.shared = true;
+      if (record.action === "shared" || record.action === "share_opened") {
+        existing.shared = true;
+        const createdAt = (record as { createdAt?: string }).createdAt ?? null;
+        if (createdAt && (!existing.sharedAt || createdAt > existing.sharedAt)) existing.sharedAt = createdAt;
+      }
       map.set(record.sessionId, existing);
     }
     return map;
@@ -599,11 +779,7 @@ function ClinicalRecordsSection({
                 <View style={styles.recordRow}>
                   <View style={styles.recordInfo}>
                     <Text style={styles.recordDate}>
-                      {new Date(item.sessionDate).toLocaleDateString("en-US", {
-                        month: "short",
-                        day: "numeric",
-                        year: "numeric",
-                      })}
+                      {formatClinicalDate(item.sessionDate) ?? ""}
                     </Text>
                     <Text style={styles.recordVisitType}>{item.visitType}</Text>
                     {hasExportStatus ? (
@@ -612,7 +788,13 @@ function ClinicalRecordsSection({
                           <MeridianChip label="Saved export" />
                         ) : null}
                         {status?.shared ? (
-                          <MeridianChip label="Shared export" />
+                          <MeridianChip
+                            label={
+                              status.sharedAt
+                                ? `Share sheet opened ${formatClinicalDateTime(status.sharedAt) ?? ""}`.trim()
+                                : "Share sheet opened"
+                            }
+                          />
                         ) : null}
                       </View>
                     ) : null}
@@ -643,14 +825,35 @@ function ClinicalRecordsSection({
 }
 
 const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+  },
+  actionBar: {
+    flexDirection: "row",
+    gap: meridian.spacing.sm,
+    padding: meridian.spacing.md,
+    borderTopWidth: 1,
+    borderTopColor: meridian.color.border,
+    backgroundColor: meridian.color.surface,
+  },
+  actionBarItem: {
+    flex: 1,
+  },
+  permanentZone: {
+    gap: meridian.spacing.sm,
+    marginTop: meridian.spacing.md,
+    paddingTop: meridian.spacing.md,
+    borderTopWidth: 1,
+    borderTopColor: meridian.color.border,
+  },
   scrollView: {
     flex: 1,
   },
   screen: {
     flexGrow: 1,
-    padding: 20,
+    padding: meridian.spacing.lg,
     gap: 16,
-    backgroundColor: meridian.color.surface,
+    backgroundColor: meridian.color.background,
   },
   hero: {
     gap: 6,
@@ -732,6 +935,19 @@ const styles = StyleSheet.create({
     borderRadius: meridian.radius.chip,
     paddingHorizontal: meridian.spacing.sm,
     paddingVertical: meridian.spacing.xs,
+  },
+  profileColumns: {
+    gap: meridian.spacing.md,
+  },
+  profileColumnsWide: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+  },
+  profileColumn: {
+    gap: meridian.spacing.md,
+  },
+  profileColumnWide: {
+    flex: 1,
   },
   buttonStack: {
     gap: meridian.spacing.sm,

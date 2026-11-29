@@ -364,7 +364,7 @@ describe("exportRecordService", () => {
     );
   });
 
-  it("enqueues PDF export generation after creating an export record", async () => {
+  it("enqueues PDF export generation before responding, so a frozen Lambda cannot lose it", async () => {
     vi.spyOn(prisma.session, "findFirst").mockResolvedValue({
       id: "session-1",
       clinicId: "clinic-1",
@@ -383,13 +383,13 @@ describe("exportRecordService", () => {
       createdAt: new Date("2026-04-30T09:00:00.000Z"),
     } as never);
 
+    let enqueued = false;
     const queue = {
-      add: vi.fn(
-        () =>
-          new Promise<unknown>(() => {
-            // Intentionally never resolves so the route must not await it.
-          }),
-      ),
+      add: vi.fn(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        enqueued = true;
+        return { id: "job-1" };
+      }),
     } satisfies ExportQueue;
     const app = await buildApp(queue);
     const accessToken = createAccessToken("clinic-1");
@@ -409,6 +409,7 @@ describe("exportRecordService", () => {
     });
 
     expect(response.statusCode).toBe(201);
+    expect(enqueued).toBe(true);
     expect(queue.add).toHaveBeenCalledWith(
       "generate_pdf",
       { exportId: "record-1", clinicId: "clinic-1", sessionId: "session-1" },
@@ -471,5 +472,41 @@ describe("exportRecordService", () => {
         fileError: "Queue unavailable",
       }),
     });
+  });
+});
+
+describe("share sheet export records", () => {
+  it("accepts and returns a share_opened action, since the app cannot confirm delivery", async () => {
+    vi.spyOn(prisma.session, "findFirst").mockResolvedValue({
+      id: "session-1",
+      clinicId: "clinic-1",
+      patientId: "patient-1",
+      noteStatus: "finalized",
+    } as never);
+    vi.spyOn(prisma.exportRecord, "create").mockResolvedValue({
+      id: "record-9",
+      clinicId: "clinic-1",
+      patientId: "patient-1",
+      sessionId: "session-1",
+      exportedByUserId: "user-1",
+      action: "share_opened",
+      type: "fullNote",
+      format: "text",
+      createdAt: new Date("2026-04-30T10:00:00.000Z"),
+    } as never);
+
+    const app = await buildApp();
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/v1/patients/patient-1/sessions/session-1/export-records",
+      headers: {
+        authorization: `Bearer ${createAccessToken("clinic-1")}`,
+        "x-clinic-id": "clinic-1",
+      },
+      payload: { action: "share_opened", type: "fullNote", format: "text" },
+    });
+
+    expect(response.statusCode).toBe(201);
+    expect(response.json().data.action).toBe("share_opened");
   });
 });

@@ -86,6 +86,7 @@ vi.mock("../../features/patients/hooks/usePatients.js", () => ({
   }),
 }));
 
+import { runBackGuard } from "../../features/ui/backGuard";
 import { PatientListScreen } from "../../features/patients/screens/PatientListScreen";
 
 function collectText(node: TestRenderer.ReactTestRendererJSON | TestRenderer.ReactTestRendererJSON[] | null): string {
@@ -94,6 +95,8 @@ function collectText(node: TestRenderer.ReactTestRendererJSON | TestRenderer.Rea
   return (node.children ?? []).map((child) => typeof child === "string" ? child : collectText(child)).join(" ");
 }
 
+const mounted: TestRenderer.ReactTestRenderer[] = [];
+
 async function renderPatients(onOpenPatient = vi.fn()): Promise<TestRenderer.ReactTestRenderer> {
   let renderer: TestRenderer.ReactTestRenderer | undefined;
   await act(async () => {
@@ -101,6 +104,7 @@ async function renderPatients(onOpenPatient = vi.fn()): Promise<TestRenderer.Rea
     await Promise.resolve();
   });
   if (!renderer) throw new Error("Patient list did not render");
+  mounted.push(renderer);
   return renderer;
 }
 
@@ -110,6 +114,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  for (const renderer of mounted.splice(0)) act(() => renderer.unmount());
   listMode.current = "active";
   listItems.current = patients;
   vi.useRealTimers();
@@ -165,7 +170,7 @@ describe("patient list search", () => {
     const row = renderer.root.findByProps({ testID: "patient-list-patient-0-card" });
 
     expect(row.props.accessibilityLabel).toContain("Open patient record for Ada Lovelace");
-    expect(row.props.accessibilityLabel).toContain("Born Jan 23, 1990");
+    expect(row.props.accessibilityLabel).toContain("Born 23 Jan 1990");
     expect(collectText(renderer.toJSON())).toContain("Unfinished note");
     expect(collectText(renderer.toJSON())).not.toContain("Open profile");
 
@@ -228,6 +233,94 @@ describe("patient list search", () => {
     expect(scrollView.props.keyboardShouldPersistTaps).toBe("handled");
     expect(scrollView.props.keyboardDismissMode).toBe("on-drag");
     expect(renderer.root.findByProps({ testID: "patient-list-add-patient-button" }).props.accessibilityLabel).toBe("Add patient");
+  });
+
+  it("has a floating Add button and fills a brand-new clinician's empty state with an Add action", async () => {
+    listItems.current = [];
+    const onAddPatient = vi.fn();
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(<PatientListScreen onAddPatient={onAddPatient} onOpenPatient={vi.fn()} />);
+      await Promise.resolve();
+    });
+
+    expect(collectText(renderer.toJSON())).toContain("No patients yet");
+    await act(async () => {
+      renderer.root.findByProps({ testID: "patient-list-empty-add-button" }).props.onPress();
+    });
+    await act(async () => {
+      renderer.root.findByProps({ testID: "patient-list-fab-add-button" }).props.onPress();
+    });
+    expect(onAddPatient).toHaveBeenCalledTimes(2);
+  });
+
+  it("opens the number keyboard for digits and says archived charts are hidden when nothing matches", async () => {
+    const renderer = await renderPatients();
+    const search = () => renderer.root.findByProps({ testID: "patient-list-search-input" });
+    expect(search().props.keyboardType).toBe("default");
+
+    await act(async () => {
+      search().props.onChangeText("9999");
+      await Promise.resolve();
+    });
+    expect(search().props.keyboardType).toBe("number-pad");
+    act(() => vi.advanceTimersByTime(350));
+
+    expect(collectText(renderer.toJSON())).toContain("Archived charts are hidden");
+    await act(async () => {
+      renderer.root.findByProps({ testID: "patient-list-empty-include-archived-button" }).props.onPress();
+      await Promise.resolve();
+    });
+    expect(renderer.root.findByProps({ testID: "patient-list-filter-button" }).props.accessibilityState).toMatchObject({ expanded: false });
+    expect(collectText(renderer.toJSON())).toMatch(/Filters\s+•/);
+  });
+
+  it("lets Back close the filters and clear the search before leaving the list", async () => {
+    const renderer = await renderPatients();
+    expect(runBackGuard()).toBe(false);
+
+    await act(async () => {
+      renderer.root.findByProps({ testID: "patient-list-filter-button" }).props.onPress();
+      renderer.root.findByProps({ testID: "patient-list-search-input" }).props.onChangeText("grace");
+      await Promise.resolve();
+    });
+    expect(runBackGuard()).toBe(true);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(() => renderer.root.findByProps({ testID: "patient-list-filter-panel" })).toThrow();
+    expect(renderer.root.findByProps({ testID: "patient-list-search-input" }).props.value).toBe("");
+    expect(runBackGuard()).toBe(false);
+  });
+
+  it("clears search and filters when told to reset, as after a delete", async () => {
+    const renderer = await renderPatients();
+    await act(async () => {
+      renderer.root.findByProps({ testID: "patient-list-filter-button" }).props.onPress();
+      renderer.root.findByProps({ testID: "patient-list-search-input" }).props.onChangeText("grace");
+      await Promise.resolve();
+    });
+    await act(async () => {
+      renderer.update(
+        <PatientListScreen onAddPatient={vi.fn()} onOpenPatient={vi.fn()} resetToken={1} />,
+      );
+      await Promise.resolve();
+    });
+    expect(renderer.root.findByProps({ testID: "patient-list-search-input" }).props.value).toBe("");
+    expect(() => renderer.root.findByProps({ testID: "patient-list-filter-panel" })).toThrow();
+  });
+
+  it("keeps the Today card while a search narrows the list", async () => {
+    const renderer = await renderPatients();
+    expect(collectText(renderer.toJSON())).toContain("Today");
+
+    await act(async () => {
+      renderer.root.findByProps({ testID: "patient-list-search-input" }).props.onChangeText("zzz");
+      await Promise.resolve();
+    });
+    act(() => vi.advanceTimersByTime(350));
+
+    expect(collectText(renderer.toJSON())).toContain("Today");
   });
 
   it("shows an actionable load error instead of an empty directory", async () => {

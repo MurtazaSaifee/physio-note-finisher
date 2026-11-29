@@ -11,7 +11,6 @@ const CURRENT_APP_SCREEN_KEYS = [
   "template-editor",
   "voice-capture",
   "transcript-review",
-  "prior-session",
   "note",
   "settings",
   "settings-password",
@@ -67,18 +66,11 @@ describe("clinical mobile flow map", () => {
       clinicalFlowMap.transitions.some(
         (transition) =>
           transition.from === "read-only-preview" &&
-          transition.to === "prior-session" &&
+          transition.to === "note" &&
           transition.trigger === "create-new-draft-from-session",
       ),
     ).toBe(true);
-    expect(
-      clinicalFlowMap.transitions.some(
-        (transition) =>
-          transition.from === "prior-session" &&
-          transition.to === "read-only-preview" &&
-          transition.trigger === "back-to-finalized-preview",
-      ),
-    ).toBe(true);
+    expect(clinicalFlowMap.screens.some((screen) => screen.id === ("prior-session" as string))).toBe(false);
     const settings = clinicalFlowMap.screens.find((screen) => screen.id === "settings");
     const appointment = clinicalFlowMap.screens.find((screen) => screen.id === "appointment-detail");
     const signUp = clinicalFlowMap.screens.find((screen) => screen.id === "sign-up");

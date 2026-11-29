@@ -9,14 +9,23 @@ appId: ${APP_ID}
     id: bottom-nav-profile
 - assertVisible:
     id: settings-save-button
+# Save is off until a field changes, so change it, save, then put the seeded value back.
+- tapOn:
+    id: settings-firstname-input
+- eraseText: 12
+- inputText: Demo Two
+# In tablet landscape the keyboard covers the Save button.
+- hideKeyboard
+- tapOn:
+    id: settings-save-button
+- extendedWaitUntil:
+    visible: Profile updated.
+    timeout: 10000
 - tapOn:
     id: settings-firstname-input
 - eraseText: 12
 - inputText: Demo
-- tapOn:
-    id: settings-lastname-input
-- eraseText: 12
-- inputText: Clinician
+- hideKeyboard
 - tapOn:
     id: settings-save-button
 - extendedWaitUntil:

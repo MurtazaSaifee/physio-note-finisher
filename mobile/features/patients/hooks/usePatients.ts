@@ -1,3 +1,4 @@
+import { saveSavedPatients } from "../../offline/storage/queueStore";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import type {
@@ -78,6 +79,16 @@ export function usePatientList(
         };
 
         return patientsApi.listPatients(accessToken, requestInput);
+      }).then((result) => {
+        // Keep the last good full list on the phone (encrypted) for no-signal starts.
+        if (query.length === 0 && !includeArchived) {
+          try {
+            saveSavedPatients(result.items);
+          } catch {
+            // The saved copy is a convenience; never fail the list for it.
+          }
+        }
+        return result;
       }),
   });
 }
@@ -177,6 +188,29 @@ export function useArchivePatient() {
         queryClient.invalidateQueries({ queryKey: patientProfileQueryKey(updatedPatient.id) }),
         queryClient.invalidateQueries({ queryKey: patientTimelineQueryKey(updatedPatient.id) }),
       ]);
+    },
+  });
+}
+
+type ErasePatientMutationInput = {
+  patientId: string;
+  confirmFullName: string;
+};
+
+/** Deletes a patient for good, then drops everything the app cached about them. */
+export function useErasePatient() {
+  const { runProtectedAction } = useAuth();
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ patientId, confirmFullName }: ErasePatientMutationInput) =>
+      runProtectedAction((accessToken) =>
+        patientsApi.erasePatient(accessToken, patientId, confirmFullName),
+      ),
+    onSuccess: async (_result, { patientId }) => {
+      queryClient.removeQueries({ queryKey: patientProfileQueryKey(patientId) });
+      queryClient.removeQueries({ queryKey: patientTimelineQueryKey(patientId) });
+      await queryClient.invalidateQueries({ queryKey: ["patients", "list"] });
     },
   });
 }

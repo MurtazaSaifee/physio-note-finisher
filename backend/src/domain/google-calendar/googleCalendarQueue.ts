@@ -1,8 +1,5 @@
-import {
-  CALENDAR_QUEUE,
-  requireQueueUrl,
-  sendPointerMessage,
-} from "../../infrastructure/sqs/sqsQueues.js";
+import { createSqsJobSender, type JobSender } from "../../infrastructure/jobs/jobDispatch.js";
+import { CALENDAR_QUEUE } from "../../infrastructure/sqs/sqsQueues.js";
 
 export type GoogleCalendarQueue = {
   add(
@@ -16,17 +13,23 @@ export type GoogleCalendarQueue = {
   ): Promise<{ id: string | undefined }>;
 };
 
-export function createSqsGoogleCalendarQueue(
-  queueUrl = CALENDAR_QUEUE,
-): GoogleCalendarQueue {
+/** A calendar queue that hands each job to `send` (SQS or the worker Lambda). */
+export function createDispatchingGoogleCalendarQueue(send: JobSender): GoogleCalendarQueue {
   return {
     async add(name, data, opts) {
-      const targetQueueUrl = requireQueueUrl(queueUrl, "SQS_CALENDAR_QUEUE_URL");
       const jobId = getCalendarJobId(name, data, opts?.jobId);
-      const result = await sendPointerMessage(targetQueueUrl, { jobType: name, jobId });
+      const result = await send({ jobType: name, jobId });
       return { id: result.id ?? jobId };
     },
   };
+}
+
+export function createSqsGoogleCalendarQueue(
+  queueUrl = CALENDAR_QUEUE,
+): GoogleCalendarQueue {
+  return createDispatchingGoogleCalendarQueue(
+    createSqsJobSender(queueUrl, "SQS_CALENDAR_QUEUE_URL"),
+  );
 }
 
 export function createInMemoryGoogleCalendarQueue(): GoogleCalendarQueue {

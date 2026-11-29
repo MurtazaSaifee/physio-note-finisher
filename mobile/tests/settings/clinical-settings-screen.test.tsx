@@ -32,6 +32,8 @@ const profileHookState = vi.hoisted(() => ({
   isLoading: false,
 }));
 
+const signOutMock = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+
 const notificationPrefsHookState = vi.hoisted(() => ({
   data: {
     defaultReminderTiming: "1h",
@@ -53,6 +55,7 @@ const googleStatusHookState = vi.hoisted(() => ({
 vi.mock("../../features/auth/providers/AuthProvider", () => ({
   useAuth: vi.fn(() => ({
     status: "authenticated" as const,
+    signOut: signOutMock,
     runProtectedAction: vi.fn((fn: (token: string) => Promise<unknown>) => fn("test-token")),
   })),
   AuthProvider: ({ children }: { children: React.ReactNode }) => children,
@@ -87,6 +90,7 @@ const meridianButtonCalls: Array<{
   disabled?: boolean;
   onPress?: () => void;
   testID?: string;
+  variant?: string;
 }> = [];
 
 vi.mock("../../features/ui/meridian/primitives.js", () => ({
@@ -95,13 +99,15 @@ vi.mock("../../features/ui/meridian/primitives.js", () => ({
     disabled,
     onPress,
     testID,
+    variant,
   }: {
     label: string;
     disabled?: boolean;
     onPress?: () => void;
     testID?: string;
+    variant?: string;
   }) => {
-    meridianButtonCalls.push({ label, disabled, onPress, testID });
+    meridianButtonCalls.push({ label, disabled, onPress, testID, variant });
     return React.createElement(
       "Pressable",
       { disabled, onPress, accessibilityLabel: label, testID },
@@ -114,6 +120,7 @@ vi.mock("../../features/ui/meridian/primitives.js", () => ({
   ),
 }));
 
+import { saveQueuedChange, clearQueue } from "../../features/offline/storage/queueStore";
 import { ClinicalSettingsScreen } from "../../app/(app)/settings/index";
 
 function createQueryClient(): QueryClient {
@@ -251,5 +258,47 @@ describe("clinical settings screen", () => {
     expect(
       renderer?.root.findAllByProps({ testID: "settings-change-password-button" }).length,
     ).toBeGreaterThan(0);
+  });
+
+  it("has one primary: Save is off until a change, Change Password is secondary, Log Out sits last", async () => {
+    meridianButtonCalls.length = 0;
+    let renderer: TestRenderer.ReactTestRenderer | undefined;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <QueryClientProvider client={createQueryClient()}>
+          <ClinicalSettingsScreen onOpenPasswordChange={() => undefined} />
+        </QueryClientProvider>,
+      );
+      await Promise.resolve();
+    });
+    const save = meridianButtonCalls.filter((call) => call.testID === "settings-save-button").pop();
+    expect(save?.disabled).toBe(true);
+    const change = meridianButtonCalls.find((call) => call.testID === "settings-change-password-button");
+    expect(change?.variant).toBe("secondary");
+    const text = collectText(renderer!.toJSON());
+    expect(text.indexOf("Audio Retention")).toBeLessThan(text.indexOf("Log Out"));
+  });
+
+  it("asks before logging out and warns that waiting notes will be deleted", async () => {
+    clearQueue();
+    saveQueuedChange({ id: "q1", type: "noteEdit", payload: {}, createdAt: "2026-04-19T08:30:00.000Z" } as never);
+    let renderer: TestRenderer.ReactTestRenderer | undefined;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <QueryClientProvider client={createQueryClient()}>
+          <ClinicalSettingsScreen onOpenPasswordChange={() => undefined} />
+        </QueryClientProvider>,
+      );
+      await Promise.resolve();
+    });
+    await act(async () => renderer!.root.findByProps({ testID: "settings-logout-button" }).props.onPress());
+    expect(signOutMock).not.toHaveBeenCalled();
+    expect(collectText(renderer!.toJSON())).toContain("1 note is still waiting to send and will be deleted from this phone.");
+    await act(async () => renderer!.root.findByProps({ testID: "settings-logout-cancel-button" }).props.onPress());
+    expect(signOutMock).not.toHaveBeenCalled();
+    await act(async () => renderer!.root.findByProps({ testID: "settings-logout-button" }).props.onPress());
+    await act(async () => renderer!.root.findByProps({ testID: "settings-logout-confirm-button" }).props.onPress());
+    expect(signOutMock).toHaveBeenCalledTimes(1);
+    clearQueue();
   });
 });

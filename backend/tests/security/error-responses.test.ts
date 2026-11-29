@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createInMemoryAuthRepository } from "../../src/api/routes/auth.js";
 import Fastify from "fastify";
 
+import { SarvamLlmError } from "../../src/domain/voice/providers/providerErrors.js";
 import { buildServer, registerErrorHandler } from "../../src/server.js";
 
 const savedEnv = { ...process.env };
@@ -38,6 +39,27 @@ describe("error responses", () => {
     expect(response.statusCode).toBe(500);
     expect(response.json()).toEqual({ error: "Internal Server Error" });
     expect(response.body).not.toContain("hunter2");
+    await app.close();
+  });
+
+  it.each([
+    ["a rejected API key (403)", new SarvamLlmError("Forbidden", "http_403", "req-1", false), 502],
+    ["provider overload (429)", new SarvamLlmError("Too many", "http_429", null, true), 503],
+  ])("answers %s with a clear AI-unavailable error, not a bare 500", async (_label, error, status) => {
+    const app = Fastify();
+    registerErrorHandler(app);
+    app.post("/__test/ai", async () => {
+      throw error;
+    });
+    await app.ready();
+
+    const response = await app.inject({ method: "POST", url: "/__test/ai" });
+    expect(response.statusCode).toBe(status);
+    expect(response.json()).toEqual({
+      error: "AI service is unavailable. Please try again later.",
+      code: "ai_provider_unavailable",
+    });
+    expect(response.body).not.toContain("Forbidden");
     await app.close();
   });
 

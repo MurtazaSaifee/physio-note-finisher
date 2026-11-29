@@ -78,6 +78,11 @@ export const archivePatientSchema = z.object({
   archived: z.boolean(),
 });
 
+/** Permanent deletion repeats the patient's name, so a wrong tap or id cannot erase someone else. */
+export const erasePatientSchema = z.object({
+  confirmFullName: z.string().trim().min(1).max(200),
+});
+
 const listQueryIncludeArchivedSchema = z
   .union([z.literal("true"), z.literal("false"), z.boolean()])
   .optional()

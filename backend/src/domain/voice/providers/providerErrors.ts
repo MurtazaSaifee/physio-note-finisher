@@ -40,3 +40,21 @@ export function isRetryableHttpStatus(status: number | undefined): boolean {
 export function buildRouteSafeErrorMessage(error: ProviderError): string {
   return `[${error.name}] ${error.message}${error.requestId ? ` (request: ${error.requestId})` : ""}`;
 }
+
+export const AI_PROVIDER_UNAVAILABLE_MESSAGE = "AI service is unavailable. Please try again later.";
+
+/**
+ * The HTTP answer for a failed AI provider call. A clinician cannot fix a
+ * rejected API key or an outage, so they get one plain message; operators
+ * see the provider's error code in the logs. 503 says "try again" (rate
+ * limit, outage, timeout); 502 says the provider refused us outright.
+ */
+export function providerErrorResponse(error: ProviderError): {
+  statusCode: 502 | 503;
+  body: { error: string; code: "ai_provider_unavailable" };
+} {
+  return {
+    statusCode: error.isRetryable ? 503 : 502,
+    body: { error: AI_PROVIDER_UNAVAILABLE_MESSAGE, code: "ai_provider_unavailable" },
+  };
+}

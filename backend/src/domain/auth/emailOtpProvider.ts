@@ -18,8 +18,16 @@ export interface EmailOtpParams {
   purpose?: string;
 }
 
+export interface EmailNoticeParams {
+  email: string;
+  subject: string;
+  textBody: string;
+}
+
 export interface EmailOtpProvider {
   sendOtp(params: EmailOtpParams): Promise<EmailOtpDeliveryResult>;
+  /** A plain security notice, for example "sign-in paused". */
+  sendNotice?(params: EmailNoticeParams): Promise<EmailOtpDeliveryResult>;
 }
 
 function describePurpose(purpose?: string): string {
@@ -56,6 +64,11 @@ export class LocalConsoleEmailOtpProvider implements EmailOtpProvider {
       provider: "local-console",
     };
   }
+
+  async sendNotice(params: EmailNoticeParams): Promise<EmailOtpDeliveryResult> {
+    process.stdout.write(`[local-email-notice] ${params.email}: ${params.subject}\n`);
+    return { success: true, provider: "local-console" };
+  }
 }
 
 export class SesEmailOtpProvider implements EmailOtpProvider {
@@ -68,14 +81,23 @@ export class SesEmailOtpProvider implements EmailOtpProvider {
   }
 
   async sendOtp(params: EmailOtpParams): Promise<EmailOtpDeliveryResult> {
-    const content = buildEmailContent(params.code, params.purpose);
+    return this.send(params.email, buildEmailContent(params.code, params.purpose));
+  }
 
+  async sendNotice(params: EmailNoticeParams): Promise<EmailOtpDeliveryResult> {
+    return this.send(params.email, { subject: params.subject, textBody: params.textBody });
+  }
+
+  private async send(
+    email: string,
+    content: { subject: string; textBody: string },
+  ): Promise<EmailOtpDeliveryResult> {
     try {
       const result = await this.client.send(
         new SendEmailCommand({
           FromEmailAddress: this.fromEmail,
           Destination: {
-            ToAddresses: [params.email],
+            ToAddresses: [email],
           },
           Content: {
             Simple: {

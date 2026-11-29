@@ -11,7 +11,7 @@ describe("voiceProviderRegistry", () => {
     const providers = resolveVoiceProviders({
       VOICE_PROVIDER_DEFAULT: "sarvam",
       VOICE_LLM_DEFAULT_MODEL: "sarvam-105b",
-      VOICE_STT_DEFAULT_MODEL: "saaras:v3",
+      VOICE_STT_DEFAULT_MODEL: "saaras:v4",
     });
 
     expect(providers).toBeUndefined();

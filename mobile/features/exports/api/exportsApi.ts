@@ -69,7 +69,7 @@ function normalizeExportRecord(payload: unknown): ExportRecordResponse {
   const type = requireString(payload.type, "type");
   const format = requireString(payload.format, "format");
 
-  if (action !== "saved" && action !== "shared" && action !== "copied") {
+  if (action !== "saved" && action !== "shared" && action !== "share_opened" && action !== "copied") {
     throw new Error("Invalid exports response field: action");
   }
   if (type !== "fullNote" && type !== "patientSummary") {

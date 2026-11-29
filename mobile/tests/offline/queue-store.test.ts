@@ -7,6 +7,8 @@ import {
   clearOfflinePhiData,
   clearQueue,
   getDraft,
+  getSavedPatients,
+  saveSavedPatients,
   getQueuedChanges,
   removeQueuedChange,
   saveDraft,
@@ -364,5 +366,16 @@ describe("queueStore", () => {
       SecureStore.getItem(`physio.offline.draft.session-large.${version}.chunk.1`),
     ).toBeNull();
     expect(getDraft("session-large")).toBeNull();
+  });
+
+  it("keeps only the minimum patient fields and clears them with the other phone data", () => {
+    saveSavedPatients([
+      { id: "p1", fullName: "Ada Lovelace", dateOfBirth: "1990-01-23", lastVisitDate: null, phone: "555", email: "a@b.c" } as never,
+    ]);
+    expect(getSavedPatients()).toEqual([
+      { id: "p1", fullName: "Ada Lovelace", dateOfBirth: "1990-01-23", lastVisitDate: null },
+    ]);
+    clearOfflinePhiData();
+    expect(getSavedPatients()).toEqual([]);
   });
 });

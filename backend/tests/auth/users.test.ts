@@ -50,7 +50,7 @@ async function signupUser(
       firstName: "Mira",
       lastName: "Shah",
       email,
-      password: payload.password ?? "Passw0rd!",
+      password: payload.password ?? "Clinic notes 2026!",
       acknowledgementVersion: "2026-07-17",
     },
   });
@@ -199,8 +199,8 @@ describe("user routes", () => {
         authorization: `Bearer ${accessToken}`,
       },
       payload: {
-        currentPassword: "Passw0rd!",
-        newPassword: "NewPassw0rd!",
+        currentPassword: "Clinic notes 2026!",
+        newPassword: "A new clinic phrase 2026",
       },
     });
 
@@ -209,7 +209,7 @@ describe("user routes", () => {
 
     const user = repository.usersByEmail.get("mira.shah@example.com");
     expect(user).toBeDefined();
-    expect(await bcrypt.compare("NewPassw0rd!", user?.passwordHash ?? "")).toBe(true);
+    expect(await bcrypt.compare("A new clinic phrase 2026", user?.passwordHash ?? "")).toBe(true);
     expect(user?.tokenVersion).toBe(1);
   });
 
@@ -224,7 +224,7 @@ describe("user routes", () => {
         firstName: "Mira",
         lastName: "Shah",
         email: "mira.shah@example.com",
-        password: "Passw0rd!",
+        password: "Clinic notes 2026!",
         acknowledgementVersion: "2026-07-17",
       },
     });
@@ -239,7 +239,7 @@ describe("user routes", () => {
       url: "/api/v1/auth/login",
       payload: {
         email: "mira.shah@example.com",
-        password: "Passw0rd!",
+        password: "Clinic notes 2026!",
       },
     });
     expect(loginResponse.statusCode).toBe(200);
@@ -253,8 +253,8 @@ describe("user routes", () => {
         authorization: `Bearer ${oldAccessToken}`,
       },
       payload: {
-        currentPassword: "Passw0rd!",
-        newPassword: "NewPassw0rd!",
+        currentPassword: "Clinic notes 2026!",
+        newPassword: "A new clinic phrase 2026",
       },
     });
 

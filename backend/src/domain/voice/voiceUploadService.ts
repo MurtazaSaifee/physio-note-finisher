@@ -105,7 +105,12 @@ export async function createVoiceUploadSession(
     uploadId,
   );
 
-  const uploadUrl = await createPresignedUploadUrl(storageKey, input.mimeType);
+  const uploadUrl = await createPresignedUploadUrl(
+    storageKey,
+    input.mimeType,
+    undefined,
+    input.fileSizeBytes,
+  );
 
   uploadSessions.set(uploadId, {
     clinicId: input.clinicId,

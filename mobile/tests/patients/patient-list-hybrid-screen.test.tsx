@@ -59,14 +59,22 @@ vi.mock("lucide-react-native", () => ({
   X: "X",
 }));
 
+const listState = vi.hoisted(() => ({ offline: false }));
+
 vi.mock("../../features/patients/hooks/usePatients.js", () => ({
   usePatientList: vi.fn(() => ({
-    data: { items: patientList.items },
+    data: listState.offline ? undefined : { items: patientList.items },
     isLoading: false,
-    isError: false,
+    isError: listState.offline,
     refetch: vi.fn(),
   })),
 }));
+
+import {
+  clearOfflinePhiData,
+  saveQueuedChange,
+  saveSavedPatients,
+} from "../../features/offline/storage/queueStore";
 
 import { PatientListScreen } from "../../features/patients/screens/PatientListScreen";
 
@@ -86,6 +94,8 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.clearAllMocks();
+  listState.offline = false;
+  clearOfflinePhiData();
 });
 
 describe("hybrid patient landing screen", () => {
@@ -143,5 +153,39 @@ describe("hybrid patient landing screen", () => {
 
     expect(onAddPatient).toHaveBeenCalledOnce();
     expect(() => renderer?.root.findByProps({ testID: "patient-list-add-patient-form" })).toThrow();
+  });
+
+  it("shows the saved patient list with an offline line when the list cannot load", async () => {
+    saveSavedPatients(patientList.items);
+    listState.offline = true;
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(<PatientListScreen onAddPatient={vi.fn()} onOpenPatient={vi.fn()} />);
+      await Promise.resolve();
+    });
+    const text = collectText(renderer.toJSON());
+    expect(text).toContain("Showing saved list. Offline.");
+    expect(text).toContain("Ada Lovelace");
+    expect(renderer.root.findAllByProps({ testID: "patient-list-error-state" })).toHaveLength(0);
+  });
+
+  it("lists a queued note as a Waiting to send row that opens it", async () => {
+    saveSavedPatients(patientList.items);
+    saveQueuedChange({
+      id: "q1", type: "noteEdit", sessionId: "session-9", patientId: "patient-grace",
+      sections: { subjective: "x", objective: "", assessment: "", plan: "" }, timestamp: 1,
+    });
+    const onOpenWaitingNote = vi.fn();
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <PatientListScreen onAddPatient={vi.fn()} onOpenPatient={vi.fn()} onOpenWaitingNote={onOpenWaitingNote} />,
+      );
+      await Promise.resolve();
+    });
+    const row = renderer.root.findByProps({ testID: "patient-list-waiting-0-card" });
+    expect(row.props.accessibilityLabel).toContain("Grace Hopper");
+    await act(async () => row.props.onPress());
+    expect(onOpenWaitingNote).toHaveBeenCalledWith("patient-grace", "session-9");
   });
 });
