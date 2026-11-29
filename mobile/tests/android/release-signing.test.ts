@@ -40,12 +40,15 @@ describe("android release signing", () => {
       expect(readFileSync(scriptPath, "utf8")).toContain(`APP_ID="${'${APP_ID:-'}${debugPackage}}"`);
     }
 
-    expect(readFileSync(e2eRunnerPath, "utf8")).toContain(`APP_PACKAGE="${debugPackage}"`);
+    // The older emulator e2e suite (replaced by Maestro) is also private tooling.
+    if (existsSync(e2eRunnerPath)) {
+      expect(readFileSync(e2eRunnerPath, "utf8")).toContain(`APP_PACKAGE="${debugPackage}"`);
 
-    const e2eHelpers = readFileSync(e2eHelpersPath, "utf8");
-    expect(e2eHelpers).toContain(`const APP_PACKAGE = "${debugPackage}";`);
-    expect(e2eHelpers).toContain('const APP_ACTIVITY = "com.murtazasaifee.physionotefinisher.MainActivity";');
-    expect(e2eHelpers).toContain("${packageName}/${APP_ACTIVITY}");
+      const e2eHelpers = readFileSync(e2eHelpersPath, "utf8");
+      expect(e2eHelpers).toContain(`const APP_PACKAGE = "${debugPackage}";`);
+      expect(e2eHelpers).toContain('const APP_ACTIVITY = "com.murtazasaifee.physionotefinisher.MainActivity";');
+      expect(e2eHelpers).toContain("${packageName}/${APP_ACTIVITY}");
+    }
 
     const packageJson = JSON.parse(readFileSync(packageJsonPath, "utf8")) as { scripts: Record<string, string> };
     expect(packageJson.scripts["e2e:android:local"]).toContain(`APP_ID=${'${APP_ID:-'}${debugPackage}}`);

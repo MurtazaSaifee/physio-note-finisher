@@ -1,5 +1,8 @@
 # Tech Stack
 
+> This is the original v1 plan. The backend now runs serverless on AWS (API Gateway,
+> Lambda, Aurora DSQL) instead of EC2; see [architecture.md](../architecture.md).
+
 ## 1. Product Form Factor
 
 ### Decision

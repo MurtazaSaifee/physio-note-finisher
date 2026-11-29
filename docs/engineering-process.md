@@ -26,6 +26,10 @@ small reviewable steps, and a verification step before the next phase started:
 | 13 | Production deployment | Terraform, EC2, Caddy, systemd worker, SSM secrets, backups |
 | 14 | Templates revamp | Condition-specific note templates |
 
+After phase 14 the backend moved from EC2 to serverless AWS (API Gateway, Lambda,
+Aurora DSQL) to cut idle cost; [architecture.md](architecture.md) describes the
+current setup.
+
 The manual note path came *before* any AI (phase 3 vs 7) on purpose: the product
 rule is that AI can help but must never block finishing a note.
 

@@ -2,6 +2,24 @@ import eslint from "@eslint/js";
 import reactHooks from "eslint-plugin-react-hooks";
 import globals from "globals";
 import tseslint from "typescript-eslint";
+import { readFileSync } from "node:fs";
+
+// Folders that git ignores (local tools, scratch space, build output) are
+// never linted either, so a new local folder only needs a .gitignore line.
+const gitIgnoredFolders = readFileSync(
+  new URL(".gitignore", import.meta.url),
+  "utf8",
+)
+  .split("\n")
+  .map((line) => line.trim())
+  .filter(
+    (line) =>
+      line.endsWith("/") && !line.startsWith("#") && !line.startsWith("!"),
+  )
+  .map((line) => {
+    if (line.startsWith("/")) return `${line.slice(1)}**`;
+    return line.startsWith("**/") ? `${line}**` : `**/${line}**`;
+  });
 
 export default tseslint.config(
   {
@@ -14,14 +32,9 @@ export default tseslint.config(
       "mobile/.expo/**",
       "mobile/releases/**",
       "mobile/test-artifacts/**",
-      "learning-site/**",
-      "stitch_swiftsoap_ai_clinical_notes/**",
       "reports/**",
       "screenshots/**",
-      ".planning/**",
-      ".codex/**",
-      ".agents/**",
-      ".superpowers/**",
+      ...gitIgnoredFolders,
     ],
   },
   eslint.configs.recommended,
@@ -35,12 +48,19 @@ export default tseslint.config(
       "no-undef": "off",
       "@typescript-eslint/no-unused-vars": [
         "error",
-        { argsIgnorePattern: "^_", varsIgnorePattern: "^_", caughtErrors: "none" },
+        {
+          argsIgnorePattern: "^_",
+          varsIgnorePattern: "^_",
+          caughtErrors: "none",
+        },
       ],
       "@typescript-eslint/no-explicit-any": "warn",
       "prefer-const": "error",
       // `interface Foo extends Bar {}` is a deliberate named alias in the contracts.
-      "@typescript-eslint/no-empty-object-type": ["error", { allowInterfaces: "with-single-extends" }],
+      "@typescript-eslint/no-empty-object-type": [
+        "error",
+        { allowInterfaces: "with-single-extends" },
+      ],
     },
   },
   {

@@ -2,6 +2,19 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { prisma } from "../../src/data/prismaClient.js";
 
+// Stand-in for Expo's push service, so these tests never call the internet.
+const expoSend = vi.hoisted(() => vi.fn());
+vi.mock("expo-server-sdk", () => ({
+  Expo: class {
+    chunkPushNotifications<T>(messages: T[]): T[][] {
+      const chunks: T[][] = [];
+      for (let i = 0; i < messages.length; i += 100) chunks.push(messages.slice(i, i + 100));
+      return chunks;
+    }
+    sendPushNotificationsAsync = expoSend;
+  },
+}));
+
 function makeValidExpoToken(suffix = "abc123"): string {
   return `ExponentPushToken[${suffix}]`;
 }
@@ -18,6 +31,9 @@ describe("expoPushProvider", () => {
     const { sendReminderPush } = await import(
       "../../src/domain/notifications/expoPushProvider.js"
     );
+    expoSend.mockImplementation(async (chunk: unknown[]) =>
+      chunk.map((_, i) => ({ status: "ok", id: `ticket-${i}` })),
+    );
 
     const tokens = [
       makeValidExpoToken("a"),
@@ -29,35 +45,41 @@ describe("expoPushProvider", () => {
 
     const results = await sendReminderPush(tokens, title, body);
 
-    expect(Array.isArray(results)).toBe(true);
-    expect(results).toHaveLength(3);
-
-    // Each result should have token and status
-    for (const r of results) {
-      expect(r).toHaveProperty("token");
-      expect(r).toHaveProperty("status");
-      expect(["ok", "error"].includes(r.status)).toBe(true);
-      if (r.status === "ok") {
-        expect(r).toHaveProperty("ticketId");
-        expect(typeof r.ticketId).toBe("string");
-      }
-    }
+    expect(expoSend).toHaveBeenCalledTimes(1);
+    expect(expoSend.mock.calls[0]?.[0]).toEqual(
+      tokens.map((to) => ({ to, title, body, data: { type: "appointment_reminder" } })),
+    );
+    expect(results).toEqual([
+      { token: tokens[0], status: "ok", ticketId: "ticket-0" },
+      { token: tokens[1], status: "ok", ticketId: "ticket-1" },
+      { token: tokens[2], status: "ok", ticketId: "ticket-2" },
+    ]);
   });
 
   it("handles invalid/error tokens and returns error status", async () => {
     const { sendReminderPush } = await import(
       "../../src/domain/notifications/expoPushProvider.js"
     );
-
     const tokens = [makeValidExpoToken("x"), makeValidExpoToken("y")];
-    const results = await sendReminderPush(
-      tokens,
-      "Upcoming appointment",
-      "Test body",
-    );
 
-    expect(results).toHaveLength(2);
-    expect(results.every((r) => typeof r.status === "string")).toBe(true);
+    // Expo answers per token: one accepted, one rejected.
+    expoSend.mockResolvedValueOnce([
+      { status: "ok", id: "ticket-x" },
+      { status: "error", message: "DeviceNotRegistered" },
+    ]);
+    const mixed = await sendReminderPush(tokens, "Upcoming appointment", "Test body");
+    expect(mixed).toEqual([
+      { token: tokens[0], status: "ok", ticketId: "ticket-x" },
+      { token: tokens[1], status: "error", error: "DeviceNotRegistered" },
+    ]);
+
+    // The whole request fails (network down): every token in the chunk is an error.
+    expoSend.mockRejectedValueOnce(new Error("network down"));
+    const failed = await sendReminderPush(tokens, "Upcoming appointment", "Test body");
+    expect(failed).toEqual([
+      { token: tokens[0], status: "error", error: "network down" },
+      { token: tokens[1], status: "error", error: "network down" },
+    ]);
   });
 
   it("does not include SOAP/transcript/diagnosis fields in push payload", async () => {

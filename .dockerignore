@@ -11,10 +11,8 @@ mobile/.expo
 mobile/releases
 infra
 reports
-.planning
-.codex
-.agents
-.git
+# Hidden top-level folders: git data, editor and local tool settings.
+.*
 **/*.apk
 **/*.log
 backend/tests

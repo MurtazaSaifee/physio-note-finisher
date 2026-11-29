@@ -21,7 +21,10 @@ until every `___` item is filled in or deleted.
 The offline and token flows check the server through the API at `API_URL`
 (default `http://localhost:3000`, as seen from your computer).
 
-The flows select elements by `testID` (see the testID rules in `AGENTS.md`). With
+The flows select elements by `testID`. Every interactive element has one:
+buttons `{screen}-{action}-button`, inputs `{screen}-{field}-input`, cards
+`{screen}-{item}-card`, bottom navigation `bottom-nav-{destination}` and back
+buttons `{screen}-back-button`. With
 no `SARVAM_API_KEY`, the backend uses the offline demo providers, so the voice flow
 gets the same transcript and SOAP text every run.
 

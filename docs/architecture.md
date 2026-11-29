@@ -8,12 +8,13 @@ interfaces for AWS services. The domain code doesn't know which one it is on.
 
 | Path | What it is |
 | --- | --- |
-| `mobile/` | React Native + Expo (SDK 55) Android app: TanStack Query, React Hook Form, Zod, Expo Audio, Expo SecureStore |
+| `mobile/` | React Native 0.88 + Expo (SDK 58) Android app for phones and tablets: TanStack Query, React Hook Form, Zod, Expo Audio, Expo SecureStore |
 | `backend/src/api` | Fastify 5 routes, auth and clinic-scoping middleware, rate limits |
 | `backend/src/domain` | Auth, patients, sessions, notes, voice pipeline, exports, audit, calendar |
-| `backend/src/infrastructure` | Storage (S3 ↔ filesystem) and queue (SQS ↔ inline) adapters |
+| `backend/src/infrastructure` | Storage (S3 ↔ filesystem) and job dispatch (worker Lambda ↔ SQS ↔ inline) adapters |
+| `backend/src/lambda` | Lambda entry points for the API and the worker |
 | `backend/src/workers` | Voice, export, reminder and calendar stage handlers |
-| `backend/prisma` | PostgreSQL schema, migrations, synthetic seed |
+| `backend/prisma` | Schema, PostgreSQL and Aurora DSQL migrations, synthetic seed |
 | `shared/contracts` | Zod request/response contracts used by both app and API |
 
 ## Local runtime (`APP_ENV=local`)
@@ -32,26 +33,49 @@ flowchart LR
 
 ## Cloud runtime (`APP_ENV=staging|production`)
 
+Serverless on AWS, provisioned with Terraform. Nothing runs (or is billed for
+compute) while no one is using the app.
+
 ```mermaid
 flowchart LR
-  App["Android app"] -->|"HTTPS"| Caddy["Caddy (TLS)"]
-  Caddy --> API["API process"]
+  App["Android app"] -->|"HTTPS"| GW["API Gateway<br/>(HTTP API, TLS)"]
+  GW --> API["API Lambda<br/>(Fastify)"]
   App -->|"presigned PUT"| S3[("S3")]
-  API --> DB[("PostgreSQL")]
-  API --> SQS["SQS queues<br/>voice · export · reminder · calendar"]
-  SQS --> Worker["Worker process<br/>(separate systemd unit)"]
+  API --> DB[("Aurora DSQL<br/>IAM auth, no passwords")]
+  API -->|"async invoke<br/>(job pointer)"| Worker["Worker Lambda"]
+  Sched["EventBridge Scheduler<br/>audio retention · reminders"] --> Worker
+  Worker -.->|"after retries"| DLQ["Failed-jobs queue<br/>+ alarm"]
   Worker --> S3
   Worker --> Sarvam["Sarvam API"]
   Worker --> DB
   API --> SES["SES (email OTP)"]
-  API -.->|"startup"| SSM["SSM Parameter Store<br/>(secrets)"]
+  API -.->|"cold start"| SSM["SSM Parameter Store<br/>(secrets)"]
 ```
+
+- **Jobs.** The API sends the worker only a pointer (job type and id); the
+  worker reads everything else from the database. Lambda queues the event,
+  retries it, and puts it on the failed-jobs queue (which raises an alarm) when
+  retries run out
+  ([`jobDispatch.ts`](../backend/src/infrastructure/jobs/jobDispatch.ts)).
+  A long-running worker reading SQS queues is still supported
+  (`JOB_DISPATCH=sqs`, [`entry/worker.ts`](../backend/src/entry/worker.ts)).
+- **Database.** Each connection signs a short-lived IAM token, and the pool
+  replaces connections that a frozen Lambda may have left stale
+  ([`dsqlPool.ts`](../backend/src/data/dsqlPool.ts)). Migrations are
+  forward-only and run before new code ships, so a rollback only moves code.
+- **Secrets** come from SSM Parameter Store when a Lambda starts; nothing
+  secret is in the code or the deploy bundle.
+- **Deploys.** A build job with no cloud access installs and bundles; a separate
+  deploy job, which never runs npm install scripts, migrates, ships the worker
+  then the API, smoke-tests the health endpoints and rolls back on failure.
+- **Account safety.** CloudTrail, alarms on risky account changes, GuardDuty,
+  AWS Backup for the database, and a monthly budget alert.
 
 `backend/src/server.ts` picks the adapters once, at startup:
 
 ```text
-APP_ENV=local       → filesystem storage, inline stage queue, local voice providers, console OTP
-APP_ENV=staging|prod → S3, SQS stage queues + worker, Sarvam providers, SES OTP, SSM secrets
+APP_ENV=local        → filesystem storage, inline stage queue, local voice providers, console OTP
+APP_ENV=staging|prod → S3, worker Lambda (or SQS + worker), Sarvam providers, SES OTP, SSM secrets
 ```
 
 Staging and production refuse to start unless `NODE_ENV` matches, HTTPS is

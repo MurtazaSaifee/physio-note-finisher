@@ -10,26 +10,14 @@ terraform.tfvars
 *.tfvars.json
 coverage/
 dist/
-.codex/
-.superpowers/
-stitch_swiftsoap_ai_clinical_notes/
-.impeccable/
-AGENTS.md
 .DS_Store
 **/.DS_Store
 .expo/
 **/.expo/
 mobile/.expo/
 reports/
-learning-site/reports/
-learning-site/
-docs/governance/
-docs/superpowers/
-docs/operations/
 mobile/releases/
 mobile/test-artifacts/
-.agents/
-.planning/
 backend/.env
 mobile/.env.local
 backend/tmp/
@@ -37,7 +25,6 @@ backend/prisma/dev.db
 tmp/
 *.log
 logcat_*.txt
-plan_output.txt
 *.m4a
 !mobile/features/voice/fixtures/staging-voice-fallback.m4a
 **/.env*
@@ -55,30 +42,11 @@ plan_output.txt
 screenshots/
 # Synthetic-seed screenshots for the README only; never real clinical data.
 !docs/screenshots/
-requirements_concise.md
-stitch-proxy.js
-stitch-wrapper.js
-/.planning/research/stitch-swiftsoap/
-.github/workflows/ci.yml
-.github/workflows/deploy-mobile.yml
-mobile/.eas/workflows/e2e-test-android.yml
-scripts/build-staging-apk.sh
-scripts/learning-site-smoke.cjs
-scripts/tutorial-audit.mjs
-scripts/tutorial-publish.mjs
-scripts/tutorial-update.mjs
-scripts/validate-eas-workflow.mjs
-scripts/validate-eas-workflow.test.mjs
-scripts/verify-clinical-defect-ledger.cjs
-scripts/verify-clinical-defect-ledger.test.cjs
-scripts/verify-production-audit-exceptions.cjs
-scripts/verify-production-audit-exceptions.test.cjs
-scripts/workspace-health-audit.cjs
 
 # Output of scripts/api-tour.sh
 physio-note-export.pdf
 
-# Terraform backend settings (hold the account id)
+# Terraform backend settings
 infra/backend.hcl
 infra/tfplan
 
