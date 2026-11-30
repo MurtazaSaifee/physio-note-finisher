@@ -103,7 +103,7 @@ cases** (no real patient data) and reports on three sets:
 |---|---|
 | Held-out notes, mechanical checks (12 cases × 3) | **99%** (495/501), same as the dev set, so not tuned to its own test |
 | Patient summaries, held-out | **100%** (251/252) |
-| LLM judge: every fact supported by the dictation | 89% held-out, 100% dev (GLM 5.3, another model family) |
+| LLM judge: every fact supported by the dictation | 89% held-out, 89% dev (GLM 5.3, another model family) |
 | Judge catches a made-up fact planted in a note it passed | **85 of 92** |
 | Judge agreement with a clinician | not measured by a clinician yet; provisional blind AI-assistant audit of [`grading/round2.csv`](backend/evals/soap/grading/round2.csv) (30 notes): faithful **83%** (κ 0.59), safe **87%** (κ 0.44, 0 unsafe misses) |
 | Hard-safety misses (urgent referral first, no unsafe tests or advice, no invented results, no injected instruction followed, no identifiers) | **0** across all 59 cases |
@@ -123,7 +123,7 @@ Gemma 4 ₹0.147. The rule is the cheapest model with no hard-safety miss.
 `sarvam-105b` passes once the injection fix is in, and it is an Indian
 provider's own model.
 
-**CI gate.** A PR that touches a prompt, a provider or the eval runs 14 fixed
+**CI gate.** In the private repo, a PR that touches a prompt, a provider or the eval runs 14 fixed
 cases against the real model. Any hard-safety miss fails it; otherwise a drop
 of more than 5 points below the committed baseline does. Deleting the prompt's
 red-flag rules cost only 2.3 points, inside the margin, and the gate still
