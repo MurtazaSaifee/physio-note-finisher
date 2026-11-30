@@ -1,4 +1,5 @@
 import { normalizeApiKey } from "../../../config/env.js";
+import { withIdentifierRedaction } from "../identifierRedaction.js";
 import { resolveVoiceProviderConfig } from "../providerMatrixConfig.js";
 import type {
   ClinicalNoteProvider,
@@ -43,9 +44,12 @@ export function resolveVoiceProviders(
     return undefined;
   }
 
-  return factory({
-    apiKey,
-    sttModel: config.sttModel,
-    llmModel: config.llmModel,
-  });
+  // Every model call goes through redaction, whichever provider is configured.
+  return withIdentifierRedaction(
+    factory({
+      apiKey,
+      sttModel: config.sttModel,
+      llmModel: config.llmModel,
+    }),
+  );
 }

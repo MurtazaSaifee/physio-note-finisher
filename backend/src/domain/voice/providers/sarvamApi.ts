@@ -87,3 +87,37 @@ export async function parseSarvamApiErrorDetails(response: Response): Promise<Sa
     `http_${response.status}`,
   );
 }
+
+/** Tokens and time for one chat completion call, for cost and latency reporting. */
+export type LlmUsage = {
+  model: string;
+  promptTokens: number;
+  completionTokens: number;
+  /** Prompt tokens served from the provider's cache, billed at a lower rate. */
+  cachedTokens: number;
+  ms: number;
+};
+
+/** Reads the OpenAI-style `usage` block; it is optional in Sarvam's API. */
+export function readUsage(result: Record<string, unknown>, model: string, ms: number): LlmUsage | null {
+  const usage = isRecord(result.usage) ? result.usage : null;
+  if (!usage || typeof usage.prompt_tokens !== "number" || typeof usage.completion_tokens !== "number") return null;
+  const details = isRecord(usage.prompt_tokens_details) ? usage.prompt_tokens_details : null;
+  return {
+    model,
+    promptTokens: usage.prompt_tokens,
+    completionTokens: usage.completion_tokens,
+    cachedTokens: typeof details?.cached_tokens === "number" ? details.cached_tokens : 0,
+    ms,
+  };
+}
+
+export const SARVAM_V1_CHAT_URL = "https://api.sarvam.ai/v1/chat/completions";
+/** Sarvam's OpenAI-compatible API, which also serves open-weight models (GLM, DeepSeek, Gemma). */
+export const SARVAM_V2_CHAT_URL = "https://api.sarvam.ai/v2/chat/completions";
+
+/** Some /v2 reasoning models put their thinking, closed by </think>, before the answer. */
+export function withoutThinking(content: string): string {
+  const end = content.lastIndexOf("</think>");
+  return (end >= 0 ? content.slice(end + "</think>".length) : content).trim();
+}

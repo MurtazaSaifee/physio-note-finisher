@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ProviderError } from "../../src/domain/voice/providers/providerErrors.js";
+import { readUsage } from "../../src/domain/voice/providers/sarvamApi.js";
 import type {
   SttProvider,
   ClinicalNoteProvider,
@@ -121,6 +122,71 @@ describe("SarvamClinicalNoteProvider", () => {
     const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit | undefined];
     const body = JSON.parse(init?.body as string);
     expect(body.model).toBe("custom-soap-model");
+  });
+
+  it("reports the tokens of every model call, retries included", async () => {
+    const objective = "Observation:\n- Posture: ___\n- Gait: ___";
+    fetchSpy.mockImplementation(async () =>
+      new Response(
+        JSON.stringify({
+          id: "chatcmpl-1",
+          choices: [{ message: { content: JSON.stringify({ subjective: "s", objective, assessment: "a", plan: "p" }) } }],
+          usage: { prompt_tokens: 1200, completion_tokens: 300, total_tokens: 1500, prompt_tokens_details: { cached_tokens: 1000 } },
+        }),
+        { status: 200 },
+      ));
+    const usage: unknown[] = [];
+    provider = createSarvamClinicalNoteProvider(MOCK_API_KEY, { onUsage: (call) => usage.push(call) });
+
+    // A two-item Objective is asked for once more, so two calls are reported.
+    await provider.generateSoapDraft({ transcript: "Knee pain" });
+
+    expect(usage).toHaveLength(2);
+    expect(usage[0]).toMatchObject({ model: "sarvam-105b", promptTokens: 1200, completionTokens: 300, cachedTokens: 1000 });
+  });
+});
+
+describe("Sarvam /v2 models", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("posts to the configured URL and reads the answer after a model's </think>", async () => {
+    const objective = ["- Hip flexion (deg) R/L: ___ / ___", "- Hip IR (deg) R/L: ___ / ___", "- FADIR: ___", "- FABER: ___", "- Gait: ___"].join("\n");
+    const fetchSpy = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          choices: [{ message: { content: `planning the note</think>${JSON.stringify({ subjective: "Hip pain.", objective, assessment: "a", plan: "p" })}` } }],
+        }),
+        { status: 200 },
+      ));
+    vi.stubGlobal("fetch", fetchSpy);
+    const provider = createSarvamClinicalNoteProvider(MOCK_API_KEY, {
+      model: "glm5.3-flash",
+      chatUrl: "https://api.sarvam.ai/v2/chat/completions",
+      reasoningEffort: "low",
+    });
+
+    const draft = await provider.generateSoapDraft({ transcript: "Hip pain" });
+
+    const [url, init] = fetchSpy.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("https://api.sarvam.ai/v2/chat/completions");
+    expect(JSON.parse(init.body as string)).toMatchObject({ model: "glm5.3-flash", reasoning_effort: "low" });
+    expect(draft.subjective).toBe("Hip pain.");
+  });
+});
+
+describe("readUsage", () => {
+  it("reads OpenAI-style usage, and returns null when the provider leaves it out", () => {
+    expect(readUsage({ usage: { prompt_tokens: 10, completion_tokens: 5 } }, "m", 42)).toEqual({
+      model: "m",
+      promptTokens: 10,
+      completionTokens: 5,
+      cachedTokens: 0,
+      ms: 42,
+    });
+    expect(readUsage({ usage: null }, "m", 1)).toBeNull();
+    expect(readUsage({}, "m", 1)).toBeNull();
   });
 });
 

@@ -1,3 +1,5 @@
+import type { KnownIdentifiers } from "../identifierRedaction.js";
+
 /**
  * STT language codes supported by Sarvam Saaras v3.
  */
@@ -104,6 +106,11 @@ export interface GenerateSoapInput {
   }>;
   templateHints?: string[];
   clinicPreferences?: string;
+  /**
+   * Who the patient is, from the patient record. Never sent to the model:
+   * withIdentifierRedaction strips these (and any other identifiers) first.
+   */
+  knownIdentifiers?: KnownIdentifiers;
   /**
    * Redraft one section of an existing note. The provider still returns all
    * four sections; the caller keeps only this one.

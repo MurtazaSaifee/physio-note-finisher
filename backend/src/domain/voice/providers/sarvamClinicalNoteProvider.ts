@@ -2,10 +2,9 @@ import { z } from "zod";
 
 import type { ClinicalNoteProvider, GenerateSoapInput, SoapNoteDraft } from "./providerTypes.js";
 import { SarvamLlmError, isRetryableHttpStatus, buildRouteSafeErrorMessage } from "./providerErrors.js";
-import { buildSarvamHeaders, parseSarvamApiErrorDetails } from "./sarvamApi.js";
+import { buildSarvamHeaders, parseSarvamApiErrorDetails, readUsage, SARVAM_V1_CHAT_URL, withoutThinking, type LlmUsage } from "./sarvamApi.js";
 import { buildSoapSystemPrompt, buildSoapUserPrompt } from "../prompts/soapPrompt.js";
 
-const SARVAM_CHAT_URL = "https://api.sarvam.ai/v1/chat/completions";
 
 const SARVAM_MODEL = "sarvam-105b";
 const SARVAM_TEMPERATURE = 0.2;
@@ -93,11 +92,16 @@ const soapResponseFormat = {
   },
 } as const;
 
-type ReasoningEffort = "low" | "medium" | "high" | null;
+/** null turns reasoning off on /v1; "none" does on /v2. */
+type ReasoningEffort = "none" | "low" | "medium" | "high" | null;
 
 type SarvamClinicalNoteProviderOptions = {
   model?: string;
   temperature?: number;
+  /** Called after every model call (retries included), with its tokens and time. */
+  onUsage?: (usage: LlmUsage) => void;
+  /** Defaults to Sarvam /v1, which serves only sarvam-105b; other models need SARVAM_V2_CHAT_URL. */
+  chatUrl?: string;
   /** Lets the model think before writing; null turns reasoning off. */
   reasoningEffort?: ReasoningEffort;
 };
@@ -367,7 +371,7 @@ function parseSoapContent(raw: unknown, requestId: string | null): ParsedDraft {
     throw new SarvamLlmError("LLM returned non-string content", "invalid_response", requestId, false);
   }
 
-  const trimmed = raw.trim();
+  const trimmed = withoutThinking(raw);
   if (!trimmed) {
     throw new SarvamLlmError("LLM returned empty content", "empty_response", requestId, true);
   }
@@ -571,6 +575,7 @@ export function createSarvamClinicalNoteProvider(
   options: SarvamClinicalNoteProviderOptions = {},
 ): ClinicalNoteProvider {
   const model = options.model ?? SARVAM_MODEL;
+  const chatUrl = options.chatUrl ?? SARVAM_V1_CHAT_URL;
   const temperature = options.temperature ?? SARVAM_TEMPERATURE;
   const reasoningEffort =
     options.reasoningEffort === undefined ? SARVAM_REASONING_EFFORT : options.reasoningEffort;
@@ -590,9 +595,10 @@ export function createSarvamClinicalNoteProvider(
       stream: false,
     });
 
+    const began = Date.now();
     let response: Response;
     try {
-      response = await fetch(SARVAM_CHAT_URL, {
+      response = await fetch(chatUrl, {
         method: "POST",
         redirect: "error",
         headers: buildSarvamHeaders(apiKey, {
@@ -621,6 +627,8 @@ export function createSarvamClinicalNoteProvider(
 
     const result = await response.json() as Record<string, unknown>;
     const requestId = typeof result.id === "string" ? result.id : null;
+    const usage = readUsage(result, model, Date.now() - began);
+    if (usage) options.onUsage?.(usage);
 
     const choices = result.choices;
     if (!Array.isArray(choices) || choices.length === 0) {

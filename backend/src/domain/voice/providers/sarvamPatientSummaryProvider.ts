@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import type { PatientSummaryProvider, GenerateSummaryInput, PatientSummaryDraft } from "./providerTypes.js";
 import { SarvamLlmError, isRetryableHttpStatus } from "./providerErrors.js";
-import { buildSarvamHeaders, parseSarvamApiErrorDetails } from "./sarvamApi.js";
+import { buildSarvamHeaders, parseSarvamApiErrorDetails, readUsage, SARVAM_V1_CHAT_URL, withoutThinking, type LlmUsage } from "./sarvamApi.js";
 import {
   buildSummaryRepairRequest,
   buildSummarySystemPrompt,
@@ -18,7 +18,6 @@ function problemCount(draft: SummaryText, plan: string): number {
   return summaryProblems(draft, plan).length + unexplainedClinicalWords(`${draft.message}\n${draft.safetyNote ?? ""}`).length;
 }
 
-const SARVAM_CHAT_URL = "https://api.sarvam.ai/v1/chat/completions";
 
 const SARVAM_MODEL = "sarvam-105b";
 const SARVAM_TEMPERATURE = 0.2;
@@ -53,6 +52,12 @@ const patientSummaryResponseFormat = {
 type SarvamPatientSummaryProviderOptions = {
   model?: string;
   temperature?: number;
+  /** Called after every model call (retries included), with its tokens and time. */
+  onUsage?: (usage: LlmUsage) => void;
+  /** Defaults to Sarvam /v1, which serves only sarvam-105b; other models need SARVAM_V2_CHAT_URL. */
+  chatUrl?: string;
+  /** Off by default: null on /v1, "none" on /v2. Models that always reason take "low". */
+  reasoningEffort?: "none" | "low" | "medium" | "high" | null;
 };
 
 function parseSummaryContent(raw: unknown, requestId: string | null): PatientSummaryDraft {
@@ -60,7 +65,7 @@ function parseSummaryContent(raw: unknown, requestId: string | null): PatientSum
     throw new SarvamLlmError("LLM returned non-string content", "invalid_response", requestId, false);
   }
 
-  const trimmed = raw.trim();
+  const trimmed = withoutThinking(raw);
   if (!trimmed) {
     throw new SarvamLlmError("LLM returned empty content", "empty_response", requestId, true);
   }
@@ -121,6 +126,8 @@ export function createSarvamPatientSummaryProvider(
   options: SarvamPatientSummaryProviderOptions = {},
 ): PatientSummaryProvider {
   const model = options.model ?? SARVAM_MODEL;
+  const chatUrl = options.chatUrl ?? SARVAM_V1_CHAT_URL;
+  const reasoningEffort = options.reasoningEffort === undefined ? null : options.reasoningEffort;
   const temperature = options.temperature ?? SARVAM_TEMPERATURE;
 
   type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
@@ -129,7 +136,7 @@ export function createSarvamPatientSummaryProvider(
     const body = JSON.stringify({
       model,
       messages,
-      reasoning_effort: null,
+      reasoning_effort: reasoningEffort,
       response_format: patientSummaryResponseFormat,
       temperature,
       top_p: 1.0,
@@ -137,9 +144,10 @@ export function createSarvamPatientSummaryProvider(
       stream: false,
     });
 
+    const began = Date.now();
     let response: Response;
     try {
-      response = await fetch(SARVAM_CHAT_URL, {
+      response = await fetch(chatUrl, {
         method: "POST",
         redirect: "error",
         headers: buildSarvamHeaders(apiKey, {
@@ -163,6 +171,8 @@ export function createSarvamPatientSummaryProvider(
 
     const result = await response.json() as Record<string, unknown>;
     const requestId = typeof result.id === "string" ? result.id : null;
+    const usage = readUsage(result, model, Date.now() - began);
+    if (usage) options.onUsage?.(usage);
 
     const choices = result.choices;
     if (!Array.isArray(choices) || choices.length === 0) {

@@ -1,3 +1,4 @@
+import type { KnownIdentifiers } from "./identifierRedaction.js";
 import { prisma } from "../../data/prismaClient.js";
 import * as noteService from "../notes/noteService.js";
 import type { SoapSections } from "../../../../shared/contracts/notes.js";
@@ -160,6 +161,26 @@ export async function loadPatientDemographics(
   return Object.keys(demographics).length > 0 ? demographics : undefined;
 }
 
+/** The patient record's name, phone, email and address, so they can be stripped before any model call. */
+export async function loadKnownIdentifiers(clinicId: string, patientId: string): Promise<KnownIdentifiers> {
+  try {
+    const patient = await prisma.patient.findFirst({
+      where: { id: patientId, clinicId },
+      select: { fullName: true, phone: true, email: true, addressLine: true },
+    });
+    if (!patient) return {};
+    return {
+      names: [patient.fullName],
+      ...(patient.phone ? { phones: [patient.phone] } : {}),
+      ...(patient.email ? { emails: [patient.email] } : {}),
+      ...(patient.addressLine ? { addresses: [patient.addressLine] } : {}),
+    };
+  } catch {
+    // The patterns still catch phone numbers, emails and ID numbers.
+    return {};
+  }
+}
+
 export interface GenerateSoapDraftOptions {
   clinicId: string;
   patientId: string;
@@ -177,10 +198,14 @@ export async function generateSoapDraft(input: GenerateSoapDraftOptions) {
 
   // If a ClinicalNoteProvider is injected, use it instead of the deterministic builder
   if (input.provider) {
-    const patientDemographics = await loadPatientDemographics(input.clinicId, input.patientId);
+    const [patientDemographics, knownIdentifiers] = await Promise.all([
+      loadPatientDemographics(input.clinicId, input.patientId),
+      loadKnownIdentifiers(input.clinicId, input.patientId),
+    ]);
     const generateFn = async () => {
       const draft = await input.provider!.generateSoapDraft({
         transcript: input.transcriptText,
+        knownIdentifiers,
         ...(patientDemographics ? { patientDemographics } : {}),
         priorNotes: priorNotes.map((n) => ({
           subjective: n.subjective,
@@ -330,9 +355,13 @@ export async function regenerateSoapSection(input: {
         }),
       };
     }
-    const patientDemographics = await loadPatientDemographics(input.clinicId, input.patientId);
+    const [patientDemographics, knownIdentifiers] = await Promise.all([
+      loadPatientDemographics(input.clinicId, input.patientId),
+      loadKnownIdentifiers(input.clinicId, input.patientId),
+    ]);
     const draft = await input.provider.generateSoapDraft({
       transcript: input.transcriptText,
+      knownIdentifiers,
       ...(patientDemographics ? { patientDemographics } : {}),
       priorNotes,
       regenerate: {
@@ -403,13 +432,15 @@ export async function runSoapGeneration(
       throw new Error("SOAP generation requires a transcript");
     }
 
-    const [patientDemographics, priorNotes] = await Promise.all([
+    const [patientDemographics, knownIdentifiers, priorNotes] = await Promise.all([
       loadPatientDemographics(clinicId, job.patientId),
+      loadKnownIdentifiers(clinicId, job.patientId),
       // Context improves the draft but is never worth failing it for.
       listPriorNotes(clinicId, job.patientId, job.sessionId ?? undefined).catch(() => []),
     ]);
     const draft = await provider.generateSoapDraft({
       transcript: job.transcript.text,
+      knownIdentifiers,
       ...(patientDemographics ? { patientDemographics } : {}),
       priorNotes,
     });

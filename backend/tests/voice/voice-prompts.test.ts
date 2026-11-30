@@ -14,7 +14,8 @@ describe("voice prompt builders", () => {
     expect(systemPrompt).toContain("Never write an examination result that was not dictated.");
     expect(systemPrompt).not.toContain("Sarvam");
     expect(systemPrompt).toContain("Do not wrap the JSON in markdown fences.");
-    expect(userPrompt).toContain("Dictation:\nPatient reports knee pain after stairs.");
+    // The dictation is fenced off as data, so a sentence in it can't pass for an instruction.
+    expect(userPrompt).toContain("<dictation>\nPatient reports knee pain after stairs.\n</dictation>");
     expect(userPrompt).toContain("Return JSON only");
     expect(userPrompt).not.toContain("Sarvam");
   });
