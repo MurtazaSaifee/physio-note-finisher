@@ -1,0 +1,62 @@
+appId: ${APP_ID}
+---
+# Silent token refresh. Access tokens last 15 minutes in production; the
+# backend for this flow issues 20-second ones (ACCESS_TOKEN_TTL_SECONDS=20).
+# Using the app after they expire must not show the sign-in screen. A
+# replayed refresh token must sign the clinician out.
+- setAirplaneMode: disabled
+- runScript: require-short-access-token.js
+- runFlow:
+    label: Sign in
+    file: signin.yml
+
+# First expiry. The patient record loads its details and timeline together,
+# so several requests find the token expired at the same moment.
+- runScript:
+    label: Wait past the access-token lifetime
+    file: wait.js
+    env:
+      WAIT_MS: 25000
+- scrollUntilVisible:
+    element:
+      text: Open patient record for Priya Nair.*
+    direction: DOWN
+    timeout: 20000
+- tapOn:
+    text: Open patient record for Priya Nair.*
+- scrollUntilVisible:
+    element:
+      id: patient-profile-timeline-0-card
+    direction: DOWN
+    timeout: 20000
+- assertNotVisible:
+    id: signin-submit-button
+
+# Second expiry, using the rotated refresh token.
+- runScript:
+    label: Wait past the access-token lifetime again
+    file: wait.js
+    env:
+      WAIT_MS: 25000
+- tapOn:
+    id: bottom-nav-calendar
+- assertVisible:
+    id: calendar-add-appointment-button
+- tapOn:
+    id: bottom-nav-patients
+- extendedWaitUntil:
+    visible:
+      text: Open patient record for Priya Nair.*
+    timeout: 20000
+- assertNotVisible:
+    id: signin-submit-button
+
+# A replayed refresh token ends every session of the user, so the app's next
+# request is refused and it returns to the sign-in screen.
+- runScript: replay-refresh-token.js
+- tapOn:
+    id: bottom-nav-calendar
+- extendedWaitUntil:
+    visible:
+      id: signin-submit-button
+    timeout: 20000

@@ -1,0 +1,50 @@
+node_modules/
+**/node_modules/
+.terraform/
+**/.terraform/
+*.tfstate
+*.tfstate.backup
+*.tfplan
+terraform.tfvars
+*.tfvars
+*.tfvars.json
+coverage/
+dist/
+.DS_Store
+**/.DS_Store
+.expo/
+**/.expo/
+mobile/.expo/
+reports/
+mobile/releases/
+mobile/test-artifacts/
+backend/.env
+mobile/.env.local
+backend/tmp/
+backend/prisma/dev.db
+tmp/
+*.log
+logcat_*.txt
+*.m4a
+!mobile/features/voice/fixtures/staging-voice-fallback.m4a
+**/.env*
+!**/.env.example
+*.pem
+*.key
+*.p12
+*.mobileprovision
+*.keystore
+# React Native's public template debug key (password "android"); needed to build debug APKs.
+!mobile/android/app/debug.keystore
+*.jks
+.worktrees/
+.idea/
+screenshots/
+# Synthetic-seed screenshots for the README only; never real clinical data.
+!docs/screenshots/
+
+# Output of scripts/api-tour.sh
+physio-note-export.pdf
+
+# SOAP eval outputs (scripts/soap-eval.ts)
+backend/evals/soap/results/

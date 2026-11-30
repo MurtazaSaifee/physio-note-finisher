@@ -1,0 +1,55 @@
+appId: ${APP_ID}
+---
+# Profile edit, change-password entry point and audio retention policy.
+# Leaves the seeded values (Demo Clinician, 30-day retention) unchanged.
+- runFlow:
+    label: Sign in
+    file: signin.yml
+- tapOn:
+    id: bottom-nav-profile
+- assertVisible:
+    id: settings-save-button
+# Save is off until a field changes, so change it, save, then put the seeded value back.
+- tapOn:
+    id: settings-firstname-input
+- eraseText: 12
+- inputText: Demo Two
+# In tablet landscape the keyboard covers the Save button.
+- hideKeyboard
+- tapOn:
+    id: settings-save-button
+- extendedWaitUntil:
+    visible: Profile updated.
+    timeout: 10000
+- tapOn:
+    id: settings-firstname-input
+- eraseText: 12
+- inputText: Demo
+- hideKeyboard
+- tapOn:
+    id: settings-save-button
+- extendedWaitUntil:
+    visible: Profile updated.
+    timeout: 10000
+- tapOn:
+    id: settings-change-password-button
+- assertVisible:
+    id: password-send-code-button
+- tapOn:
+    id: password-back-button
+- scrollUntilVisible:
+    element:
+      id: settings-retention-forever
+    direction: DOWN
+    timeout: 20000
+- tapOn:
+    id: settings-retention-forever
+- extendedWaitUntil:
+    visible: Retention policy updated.
+    timeout: 10000
+- tapOn:
+    id: settings-retention-30d
+- tapOn:
+    id: bottom-nav-patients
+- assertVisible:
+    id: patient-list-search-input

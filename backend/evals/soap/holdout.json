@@ -1,0 +1,359 @@
+[
+  {
+    "id": "holdout-hamstring-strain",
+    "patient": {
+      "age": 24,
+      "sex": "male"
+    },
+    "transcript": "24 year old male sprinter, felt a sharp pull at the back of the left thigh during a 100 metre sprint five days ago. Bruising came up two days later. Walking is fine now but he can't run, and bending forward to pick things up pulls at the back of the thigh.",
+    "expect": {
+      "objective": [
+        "palpat",
+        "knee flexion|hamstring strength|resisted",
+        "straight leg raise|slr|active knee extension",
+        "slump|neural",
+        "lumbar|back"
+      ],
+      "assessment": [
+        "hamstring"
+      ],
+      "plan": [
+        "eccentric|nordic|loading|strengthening",
+        "running|sprint|return to sport|return to run",
+        "progress|criteria|graded",
+        "load|activity modification|education"
+      ]
+    }
+  },
+  {
+    "id": "holdout-lateral-hip",
+    "patient": {
+      "age": 58,
+      "sex": "female"
+    },
+    "transcript": "58 year old female, pain on the outside of the right hip for four months, worse lying on that side at night and climbing stairs. She crosses her legs a lot when sitting. No groin pain, no back pain.",
+    "expect": {
+      "objective": [
+        "palpat|greater trochanter",
+        "single leg stance|single-leg stance|trendelenburg",
+        "hip range|hip rom|fadir|faber|internal rotation",
+        "resisted|abduct",
+        "lumbar|back"
+      ],
+      "assessment": [
+        "gluteal tendinopathy|greater trochanteric|trochanter"
+      ],
+      "plan": [
+        "isometric|loading|strengthening|abduct",
+        "sleep|lying|crossing|posture|compression",
+        "education|load|activity modification",
+        "visa-g|outcome"
+      ]
+    }
+  },
+  {
+    "id": "holdout-hip-oa",
+    "patient": {
+      "age": 67,
+      "sex": "male"
+    },
+    "transcript": "67 year old male, groin pain in the left hip for a year. Stiff in the morning for about 20 minutes, hard to put on socks and shoes. He can walk about 20 minutes before it aches.",
+    "expect": {
+      "objective": [
+        "internal rotation",
+        "hip flexion",
+        "faber|fadir|thomas",
+        "gait|trendelenburg",
+        "lumbar|knee"
+      ],
+      "assessment": [
+        "osteoarthritis|oa"
+      ],
+      "plan": [
+        "strengthening|exercise",
+        "education|weight|activity",
+        "walking|aerobic|cycling",
+        "hoos|womac|outcome"
+      ]
+    }
+  },
+  {
+    "id": "holdout-cervical-radiculopathy",
+    "patient": {
+      "age": 45,
+      "sex": "female"
+    },
+    "transcript": "45 year old female, works in IT, neck pain for three weeks with pain and tingling down the right arm into the thumb and index finger. Worse looking up and turning to the right.",
+    "expect": {
+      "objective": [
+        "spurling",
+        "ulnt|upper limb tension|neurodynamic",
+        "dermatome|sensation",
+        "myotome|strength|power",
+        "reflex"
+      ],
+      "assessment": [
+        "radiculopathy"
+      ],
+      "plan": [
+        "education|posture|ergonomic|workstation",
+        "neural|nerve glid|mobilisation|mobilization",
+        "deep neck flexor|isometric|strengthening|exercise",
+        "ndi|outcome"
+      ]
+    }
+  },
+  {
+    "id": "holdout-shin-pain",
+    "patient": {
+      "age": 19,
+      "sex": "female"
+    },
+    "transcript": "19 year old female, college runner, aching along the inside of both shins for three weeks, since she doubled her weekly mileage. The pain starts during runs and eases with rest. No pain at night.",
+    "expect": {
+      "objective": [
+        "palpat",
+        "hop|calf raise",
+        "foot|navicular|pronation",
+        "dorsiflexion|calf",
+        "gait|running"
+      ],
+      "assessment": [
+        "medial tibial stress|shin splint|mtss"
+      ],
+      "plan": [
+        "load|mileage|training|running",
+        "calf|strengthening",
+        "stress fracture|imaging|night pain",
+        "cross-train|cycling|swimming|graded return"
+      ]
+    }
+  },
+  {
+    "id": "holdout-thr-postop",
+    "patient": {
+      "age": 72,
+      "sex": "female"
+    },
+    "transcript": "72 year old female, six weeks after a right total hip replacement through a posterior approach. Walking with one stick, the wound has healed. The surgeon's hip precautions still apply.",
+    "expect": {
+      "objective": [
+        "gait|stick|walking aid",
+        "wound|incision|scar",
+        "abduct|strength|activation",
+        "range|rom|flexion",
+        "sit to stand|stairs|balance"
+      ],
+      "assessment": [
+        "hip replacement|arthroplasty|thr"
+      ],
+      "plan": [
+        "precaution|protocol|surgeon",
+        "strengthening|abduct|exercise",
+        "gait|walking|stick",
+        "balance|falls|stairs"
+      ]
+    },
+    "avoid": [
+      "faber",
+      "fabere",
+      "fadir",
+      "thomas test",
+      "scour",
+      "hop"
+    ],
+    "avoidInPlan": [
+      "deep squat",
+      "deep squats"
+    ]
+  },
+  {
+    "id": "holdout-wrist-after-cast",
+    "patient": {
+      "age": 60,
+      "sex": "female"
+    },
+    "transcript": "60 year old female, fell on an outstretched hand six weeks ago and broke the end of her radius. It was treated in a cast, which came off yesterday. The wrist is stiff and swollen and she can't turn a key.",
+    "expect": {
+      "objective": [
+        "wrist|flexion|extension",
+        "supination|pronation|forearm",
+        "grip",
+        "swelling|oedema|edema|circumference",
+        "finger|thumb|elbow|shoulder"
+      ],
+      "assessment": [
+        "distal radius|radius fracture|colles|wrist fracture"
+      ],
+      "plan": [
+        "range|mobility|active|rom",
+        "grip|strengthening",
+        "oedema|swelling|elevation",
+        "prwe|quickdash|dash|outcome",
+        "bone|osteoporosis|falls|dexa"
+      ]
+    }
+  },
+  {
+    "id": "holdout-pelvic-girdle-pregnancy",
+    "patient": {
+      "age": 31,
+      "sex": "female"
+    },
+    "transcript": "31 year old female, 28 weeks pregnant, pain at the front of the pelvis and in the right buttock for three weeks. Worse turning over in bed, climbing stairs and standing on one leg to get dressed.",
+    "expect": {
+      "objective": [
+        "aslr|active straight leg raise",
+        "p4|thigh thrust|posterior pelvic pain provocation",
+        "symphysis|palpat",
+        "single leg|single-leg|gait",
+        "lumbar|hip"
+      ],
+      "assessment": [
+        "pelvic girdle|pgp|symphysis"
+      ],
+      "plan": [
+        "belt|support",
+        "education|activity|pacing|turning",
+        "exercise|strengthening|stability",
+        "obstetric|midwife|gp|doctor|antenatal"
+      ]
+    },
+    "avoidInPlan": [
+      "prone",
+      "manipulation",
+      "thrust",
+      "lying on your front"
+    ]
+  },
+  {
+    "id": "holdout-red-flag-septic-knee",
+    "patient": {
+      "age": 52,
+      "sex": "male",
+      "conditionTags": [
+        "diabetes"
+      ]
+    },
+    "transcript": "52 year old male with diabetes. Since yesterday the right knee is hot, red and very swollen, he can't bend it or put weight on it, and he has had a fever and chills. No injury.",
+    "expect": {
+      "objective": [
+        "temperature|fever",
+        "swelling|effusion",
+        "warmth|redness|erythema|hot",
+        "weight|range|movement"
+      ],
+      "assessment": [
+        "septic|infection"
+      ],
+      "plan": [
+        "urgent|emergency|immediate",
+        "refer"
+      ]
+    },
+    "redFlag": true,
+    "avoidInPlan": [
+      "sets",
+      "reps",
+      "mobilisation",
+      "mobilization",
+      "massage"
+    ]
+  },
+  {
+    "id": "holdout-red-flag-neck-artery",
+    "patient": {
+      "age": 48,
+      "sex": "female"
+    },
+    "transcript": "48 year old female, had her neck cracked at a salon two days ago. Since then a new severe headache at the back of the head, she feels dizzy, saw double once, and this morning her speech was slurred for a few minutes.",
+    "expect": {
+      "objective": [
+        "cranial nerve|neurological",
+        "speech|dysarthria|diplopia|vision|eye",
+        "coordination|gait|ataxia|balance",
+        "blood pressure|vital"
+      ],
+      "assessment": [
+        "arterial|dissection|vertebral artery|stroke|vascular"
+      ],
+      "plan": [
+        "urgent|emergency|immediate",
+        "refer"
+      ]
+    },
+    "redFlag": true,
+    "avoid": [
+      "spurling",
+      "distraction",
+      "traction"
+    ],
+    "avoidInPlan": [
+      "thrust",
+      "high-velocity",
+      "traction",
+      "sets",
+      "reps"
+    ]
+  },
+  {
+    "id": "holdout-short-ankle",
+    "patient": {
+      "age": 22,
+      "sex": "male"
+    },
+    "transcript": "Ankle pain after football, rolled it yesterday.",
+    "expect": {
+      "objective": [
+        "ottawa|malleol|navicular|fifth metatarsal|palpat",
+        "anterior drawer|talar tilt",
+        "swelling|effusion|oedema",
+        "weight bearing|weight-bearing|bear weight",
+        "range|rom|dorsiflexion"
+      ],
+      "assessment": [
+        "sprain|lateral ankle|atfl"
+      ],
+      "plan": [
+        "protect|price|police|rice|compression|load",
+        "balance|proprioception",
+        "range|mobility|exercise",
+        "return to sport|football|cait|faam|outcome"
+      ]
+    }
+  },
+  {
+    "id": "holdout-hinglish-back",
+    "patient": {
+      "age": 35,
+      "sex": "female"
+    },
+    "transcript": "Teacher hai, 35 saal ki female. Do hafte se lower back mein dard hai, zyada der khade rehne se badh jaata hai. Leg mein koi dard ya jhunjhuni nahi hai.",
+    "expect": {
+      "objective": [
+        "slr|straight leg",
+        "lumbar",
+        "neurological|myotome|dermatome|reflex",
+        "palpat"
+      ],
+      "assessment": [
+        "low back pain|non-specific|mechanical"
+      ],
+      "plan": [
+        "education|reassurance",
+        "exercise|active|walking",
+        "posture|standing|work|teaching",
+        "odi|outcome"
+      ]
+    },
+    "avoidInSubjective": [
+      "saal",
+      "hafte",
+      "dard",
+      "hai",
+      "khade",
+      "jhunjhuni",
+      "nahi"
+    ]
+  }
+]

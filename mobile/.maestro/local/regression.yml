@@ -1,0 +1,26 @@
+appId: ${APP_ID}
+---
+- runFlow:
+    label: Auth smoke
+    file: ../shared/auth-smoke.yml
+- runFlow:
+    label: App navigation
+    file: ../shared/app-nav.yml
+- runFlow:
+    label: Settings core
+    file: ../shared/settings-core.yml
+- runFlow:
+    label: Patient and appointment
+    file: ../shared/create-patient-appointment.yml
+- runFlow:
+    label: Voice note and export
+    file: ../shared/voice-note.yml
+- runFlow:
+    label: Manual note and export
+    file: ../shared/manual-note-export.yml
+- runFlow:
+    label: Offline edit then sync
+    file: ../shared/offline-note-sync.yml
+- runFlow:
+    label: Silent token refresh
+    file: ../shared/silent-token-refresh.yml

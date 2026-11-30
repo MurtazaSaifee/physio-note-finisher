@@ -1,0 +1,130 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A newer push to the same pull request makes the older run pointless.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Four independent jobs run side by side; "Verify repository" passes only
+# when all of them do (branch protection requires that one name).
+# `npm run verify:local` runs the same steps one after another on a laptop.
+jobs:
+  checks:
+    name: Doctors, lint, typecheck, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Dependency audit
+        run: npm run audit:gate
+      - name: React doctor
+        run: npm run react-doctor
+      - name: Lint
+        run: npm run lint
+      - name: Typecheck
+        run: npm run typecheck
+      - name: DSQL migrations check
+        run: npm --workspace backend run dsql:migrate -- check
+      - name: Lambda bundles build
+        run: npm --workspace backend run build:lambda
+
+  mobile-tests:
+    name: Mobile and shared tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm --workspace mobile run test
+      - run: npm --workspace shared run test
+
+  backend-tests:
+    name: Backend tests (PostgreSQL)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: physio_dev
+          POSTGRES_PASSWORD: physio_dev_pass
+          POSTGRES_DB: physio_note_finisher
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U physio_dev -d physio_note_finisher"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      # Same throwaway database as docker-compose.yml; never a real deployment.
+      DATABASE_URL: postgresql://physio_dev:physio_dev_pass@localhost:5433/physio_note_finisher
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Generate Prisma client
+        run: npm --workspace backend run prisma:generate
+      - name: Apply migrations and seed
+        working-directory: backend
+        run: |
+          npx prisma migrate deploy
+          npm run db:seed
+      - name: Prisma doctor
+        run: npm run doctor:prisma
+      - name: Backend tests
+        run: npm --workspace backend run test
+
+  backend-tests-no-db:
+    # A fresh clone with no database must still pass (database suites skip).
+    name: Backend tests (no database)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run test:ci:backend
+
+  verify:
+    name: Verify repository
+    if: always()
+    needs: [checks, mobile-tests, backend-tests, backend-tests-no-db]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: All jobs passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Job results: $RESULTS"
+          for result in $RESULTS; do
+            [ "$result" = "success" ] || { echo "::error::a CI job did not pass ($result)"; exit 1; }
+          done

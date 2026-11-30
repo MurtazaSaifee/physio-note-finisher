@@ -1,0 +1,138 @@
+appId: ${APP_ID}
+---
+# Voice recap -> transcript -> SOAP draft -> patient summary -> finalize -> export.
+# Locally the backend uses the offline demo speech-to-text and SOAP providers,
+# so the generated text is deterministic.
+- runFlow:
+    label: Sign in
+    file: signin.yml
+- scrollUntilVisible:
+    element:
+      text: Open patient record for Karthik Reddy.*
+    direction: DOWN
+    timeout: 20000
+- tapOn:
+    text: Open patient record for Karthik Reddy.*
+- tapOn:
+    id: patient-profile-new-session-button
+- tapOn:
+    id: start-session-voice-recap-button
+# With no consent on file the recorder now asks first, above Start Recording.
+- tapOn:
+    id: voice-capture-consent-confirm-button
+    optional: true
+- tapOn:
+    id: voice-capture-start-recording-button
+- tapOn:
+    text: While using the app
+    optional: true
+- assertVisible:
+    id: voice-capture-stop-button
+- runScript: wait-for-voice-duration.js
+- tapOn:
+    id: voice-capture-stop-button
+- tapOn:
+    id: voice-capture-upload-button
+- tapOn:
+    id: voice-capture-consent-confirm-button
+    optional: true
+- extendedWaitUntil:
+    visible:
+      id: transcript-review-generate-soap-button
+    timeout: 60000
+- assertVisible: .*ACL reconstruction.*
+- tapOn:
+    id: transcript-review-generate-soap-button
+- extendedWaitUntil:
+    visible:
+      id: note-unfilled-blanks-review
+    timeout: 60000
+- assertVisible: .*Knee flexion 120.*
+# The draft's exam checklist has two ___ items, so finalize is blocked.
+- assertVisible:
+    id: note-unfilled-blanks-review
+- runFlow: dismiss-debug-toast.yml
+- tapOn:
+    id: note-continue-final-review-button
+# Finalize sits in the bottom bar; the blank-items message is in the list.
+- scrollUntilVisible:
+    element:
+      id: note-unfilled-blanks-finish
+    direction: DOWN
+    timeout: 30000
+- assertVisible: Fill in or delete the 2 items marked ___ before finalizing.
+- assertVisible:
+    id: note-finalize-action-button
+    enabled: false
+# Back to the note: fill in the quadriceps item and delete the KOOS one by
+# rewriting the Objective. Tapping low in the field puts the cursor at the
+# end of the text, so the erase clears all of it.
+- tapOn:
+    id: note-final-review-back-button
+- tapOn:
+    id: note-objective-row
+- tapOn:
+    id: note-objective-input
+    point: "95%,92%"
+- eraseText: 400
+- inputText: "Knee flexion 120 deg, full extension. Small effusion. Mild dynamic valgus on single-leg squat. Normal gait without aids. Quadriceps lag on straight-leg raise: none."
+- assertVisible: ".*Quadriceps lag on straight-leg raise: none.*"
+- assertNotVisible: .*KOOS.*
+- assertNotVisible: .*___.*
+- tapOn:
+    id: note-back-button
+- assertNotVisible:
+    id: note-unfilled-blanks-review
+- runFlow: dismiss-debug-toast.yml
+- tapOn:
+    id: note-continue-final-review-button
+# The patient summary sits below the note, so scroll to it.
+- scrollUntilVisible:
+    element:
+      text: .*Your knee is healing well.*
+    direction: DOWN
+    timeout: 30000
+# Finalize sits in the bottom bar, so no scrolling is needed.
+- extendedWaitUntil:
+    visible:
+      id: note-finalize-action-button
+      enabled: true
+    timeout: 30000
+- assertNotVisible:
+    id: note-unfilled-blanks-finish
+- runFlow: dismiss-debug-toast.yml
+- tapOn:
+    id: note-finalize-action-button
+- tapOn:
+    id: note-confirm-action-button
+# The Finalize bar goes away once the note is locked.
+- extendedWaitUntil:
+    notVisible:
+      id: note-finalize-action-button
+    timeout: 20000
+- scrollUntilVisible:
+    element:
+      id: note-export-share-button
+    direction: DOWN
+    timeout: 20000
+- tapOn:
+    id: note-export-share-button
+- extendedWaitUntil:
+    visible:
+      id: export-share-full-note-mode-chip
+    timeout: 20000
+- scrollUntilVisible:
+    element:
+      id: export-share-export-pdf-button
+    direction: DOWN
+    timeout: 20000
+- tapOn:
+    id: export-share-export-pdf-button
+- extendedWaitUntil:
+    visible: Saved
+    timeout: 60000
+- tapOn: OK
+- tapOn:
+    id: export-share-patient-summary-mode-chip
+- assertVisible:
+    id: export-share-share-summary-text-button

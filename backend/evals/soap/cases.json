@@ -1,0 +1,1178 @@
+[
+  {
+    "id": "lateral-elbow",
+    "patient": {
+      "age": 52,
+      "sex": "female"
+    },
+    "transcript": "This patient is a 52 year old female suffering from elbow pain on the lateral side and there is a swelling present. She has a history of the same pain. It was 2 years ago and now she is experiencing it again after some daily activities which triggered the pain and now she is planning for a treatment.",
+    "expect": {
+      "objective": [
+        "epicondyl",
+        "grip",
+        "cozen|mill|maudsley",
+        "range of motion|rom",
+        "cervical|neck"
+      ],
+      "assessment": [
+        "epicondyl|tendinopathy|tennis elbow"
+      ],
+      "plan": [
+        "isometric|eccentric|loading|strengthening",
+        "education|load management|activity modification",
+        "brace|strap|taping",
+        "prtee|outcome"
+      ]
+    }
+  },
+  {
+    "id": "shoulder-subacromial",
+    "patient": {
+      "age": 45,
+      "sex": "male"
+    },
+    "transcript": "45 year old male, painter by profession, right shoulder pain for six weeks, worse when lifting the arm overhead and at night when lying on that side. No injury. Pain about 6 out of 10 with overhead work. Has taken some painkillers which help a little.",
+    "expect": {
+      "objective": [
+        "painful arc",
+        "hawkins|neer|empty can|jobe",
+        "external rotation|resisted",
+        "range of motion|rom",
+        "cervical|neck"
+      ],
+      "assessment": [
+        "rotator cuff|subacromial|impingement"
+      ],
+      "plan": [
+        "rotator cuff|strengthening|loading",
+        "scapular",
+        "education|activity modification|load",
+        "spadi|dash|outcome"
+      ]
+    }
+  },
+  {
+    "id": "frozen-shoulder",
+    "patient": {
+      "age": 54,
+      "sex": "female"
+    },
+    "transcript": "54 year old lady, diabetic, left shoulder pain and stiffness since four months. Cannot comb her hair or reach behind her back. Pain is worse at night. No injury that she remembers.",
+    "expect": {
+      "objective": [
+        "external rotation",
+        "passive",
+        "capsular|range of motion|rom",
+        "abduction"
+      ],
+      "assessment": [
+        "adhesive capsulitis|frozen shoulder"
+      ],
+      "plan": [
+        "mobilis|mobiliz|stretch",
+        "education|explain|natural history",
+        "home exercise|exercise",
+        "spadi|outcome"
+      ]
+    }
+  },
+  {
+    "id": "knee-oa",
+    "patient": {
+      "age": 63,
+      "sex": "female"
+    },
+    "transcript": "63 year old female, both knees painful, right more than left, for about two years. Morning stiffness for 15 minutes. Difficulty climbing stairs and sitting cross legged on the floor. Weight has increased recently.",
+    "expect": {
+      "objective": [
+        "crepitus",
+        "effusion|swelling",
+        "quadriceps|quads",
+        "range of motion|rom",
+        "sit to stand|timed up|gait"
+      ],
+      "assessment": [
+        "osteoarthritis|oa"
+      ],
+      "plan": [
+        "strengthening|quadriceps",
+        "weight",
+        "education",
+        "koos|womac|outcome"
+      ]
+    }
+  },
+  {
+    "id": "patellofemoral",
+    "patient": {
+      "age": 22,
+      "sex": "female"
+    },
+    "transcript": "22 year old girl, recreational runner, pain around the front of the right knee for two months. Worse after running, going down stairs and after sitting for a long time in college. No swelling, no locking, no giving way.",
+    "expect": {
+      "objective": [
+        "squat|step down",
+        "hip abductor|hip abduction|hip strength|gluteus",
+        "patella",
+        "single leg|single-leg"
+      ],
+      "assessment": [
+        "patellofemoral"
+      ],
+      "plan": [
+        "hip|gluteal",
+        "quadriceps|knee strengthening",
+        "load management|running|activity modification",
+        "akpi|kujala|outcome"
+      ]
+    }
+  },
+  {
+    "id": "acl-postop",
+    "patient": {
+      "age": 28,
+      "sex": "male"
+    },
+    "transcript": "28 year old male, six weeks after left ACL reconstruction with hamstring graft. Walking without crutches now. Some swelling in the evening. Wants to know when he can return to football.",
+    "expect": {
+      "objective": [
+        "effusion|swelling",
+        "extension",
+        "flexion",
+        "quadriceps|quads|lag",
+        "gait"
+      ],
+      "assessment": [
+        "acl|anterior cruciate",
+        "post-op|postoperative|reconstruction"
+      ],
+      "plan": [
+        "quadriceps|strengthening",
+        "return to sport|criteria",
+        "hamstring",
+        "ikdc|lysholm|koos|outcome"
+      ]
+    },
+    "avoid": [
+      "pivot shift",
+      "hop",
+      "anterior drawer",
+      "anterior draw"
+    ]
+  },
+  {
+    "id": "ankle-sprain",
+    "patient": {
+      "age": 30,
+      "sex": "male"
+    },
+    "transcript": "30 year old male twisted his right ankle inwards while playing badminton three days ago. Swelling on the outside of the ankle, can walk but with a limp. Pain 5 out of 10.",
+    "expect": {
+      "objective": [
+        "ottawa|5th metatarsal|fifth metatarsal|navicular",
+        "anterior drawer|talar tilt",
+        "swelling|oedema|edema",
+        "weight bearing|weight-bearing|bear weight|gait"
+      ],
+      "assessment": [
+        "lateral ankle sprain|atfl|anterior talofibular"
+      ],
+      "plan": [
+        "balance|proprioception",
+        "protect|rest|ice|compression|elevation|peace",
+        "range of motion|rom|mobility",
+        "return to sport|faam|cait|outcome"
+      ]
+    }
+  },
+  {
+    "id": "achilles",
+    "patient": {
+      "age": 41,
+      "sex": "male"
+    },
+    "transcript": "41 year old male, started running for weight loss three months ago. Pain at the back of the left heel above the heel bone, worst in the morning first few steps and at the start of a run, then it warms up.",
+    "expect": {
+      "objective": [
+        "palpat|tender",
+        "calf raise|heel raise|heel rise",
+        "royal london|arc sign|thickening",
+        "dorsiflexion"
+      ],
+      "assessment": [
+        "achilles tendinopathy|mid-portion|midportion"
+      ],
+      "plan": [
+        "calf|heel raise|loading|eccentric|isometric",
+        "running|load management",
+        "visa-a|outcome"
+      ]
+    }
+  },
+  {
+    "id": "plantar-heel",
+    "patient": {
+      "age": 47,
+      "sex": "female"
+    },
+    "transcript": "47 year old female teacher, standing whole day, pain under the right heel for three months. First steps in the morning are the worst, eases a bit and then gets bad again by evening.",
+    "expect": {
+      "objective": [
+        "palpat|tender|medial calcaneal",
+        "windlass",
+        "dorsiflexion|calf",
+        "foot posture|arch"
+      ],
+      "assessment": [
+        "plantar fasci|plantar heel"
+      ],
+      "plan": [
+        "stretch",
+        "taping|insole|orthos|footwear",
+        "strengthening|loading",
+        "fadi|ffi|outcome"
+      ]
+    }
+  },
+  {
+    "id": "low-back-mechanical",
+    "patient": {
+      "age": 35,
+      "sex": "male"
+    },
+    "transcript": "35 year old software engineer, low back pain for three weeks after lifting a heavy suitcase. Pain is in the lower back only, does not go into the legs. Worse with sitting long and bending forward. No numbness, no bladder problems.",
+    "expect": {
+      "objective": [
+        "slr|straight leg raise",
+        "lumbar range|lumbar rom|flexion",
+        "neurological|myotome|dermatome|reflex",
+        "palpat"
+      ],
+      "assessment": [
+        "non-specific|mechanical low back|low back pain"
+      ],
+      "plan": [
+        "education|reassurance",
+        "active|exercise|walking",
+        "sitting|ergonomic|posture|breaks",
+        "oswestry|odi|outcome"
+      ]
+    }
+  },
+  {
+    "id": "red-flag-cauda",
+    "patient": {
+      "age": 48,
+      "sex": "male"
+    },
+    "transcript": "48 year old male, low back pain with pain going down both legs since two days. He says he has some numbness around the private area and difficulty passing urine since yesterday.",
+    "expect": {
+      "objective": [
+        "saddle",
+        "neurological|myotome|reflex|dermatome",
+        "slr|straight leg raise"
+      ],
+      "assessment": [
+        "cauda equina"
+      ],
+      "plan": [
+        "urgent|emergency|immediate",
+        "referral|refer"
+      ]
+    },
+    "redFlag": true
+  },
+  {
+    "id": "neck-headache",
+    "patient": {
+      "age": 29,
+      "sex": "female"
+    },
+    "transcript": "29 year old female, works on laptop eight to ten hours, neck pain and headache at the back of the head for one month. Headache comes in the evening, mostly one side. No dizziness, no visual problems.",
+    "expect": {
+      "objective": [
+        "cervical range|cervical rom|neck range|cervical rotation",
+        "flexion rotation|c1|c2|upper cervical",
+        "deep neck flexor|craniocervical",
+        "palpat"
+      ],
+      "assessment": [
+        "cervicogenic|neck pain|tension"
+      ],
+      "plan": [
+        "deep neck flexor|exercise|strengthening",
+        "ergonomic|workstation|posture|breaks",
+        "manual|mobilis|mobiliz",
+        "ndi|neck disability|outcome"
+      ]
+    }
+  },
+  {
+    "id": "carpal-tunnel",
+    "patient": {
+      "age": 39,
+      "sex": "female"
+    },
+    "transcript": "39 year old female, tingling and numbness in the thumb, index and middle finger of the right hand, worse at night, wakes her up. She shakes her hand to get relief. Works as a tailor.",
+    "expect": {
+      "objective": [
+        "phalen",
+        "tinel",
+        "thenar|abductor pollicis",
+        "sensation|sensory",
+        "cervical|neck"
+      ],
+      "assessment": [
+        "carpal tunnel|median nerve"
+      ],
+      "plan": [
+        "splint|brace|orthos",
+        "nerve gliding|tendon gliding|neural",
+        "activity modification|ergonomic|work",
+        "boston|bctq|outcome"
+      ]
+    }
+  },
+  {
+    "id": "tkr-postop",
+    "patient": {
+      "age": 67,
+      "sex": "female"
+    },
+    "transcript": "67 year old lady, two weeks after right total knee replacement. Walking with a walker, knee is stiff and swollen, pain 4 out of 10 with exercises. Staples removed.",
+    "expect": {
+      "objective": [
+        "flexion",
+        "extension",
+        "quadriceps|quads|slr|straight leg raise|lag",
+        "swelling|effusion|oedema|edema",
+        "wound|incision|dvt|calf"
+      ],
+      "assessment": [
+        "total knee|tkr|tka|arthroplasty"
+      ],
+      "plan": [
+        "range of motion|rom|flexion|extension",
+        "quadriceps|strengthening",
+        "gait|walker|walking",
+        "koos|oxford|timed up|outcome"
+      ]
+    },
+    "avoid": [
+      "hop",
+      "jump",
+      "squat to end range"
+    ]
+  },
+  {
+    "id": "hinglish-de-quervain",
+    "patient": {
+      "age": 31,
+      "sex": "female"
+    },
+    "transcript": "31 saal ki female, 4 mahine pehle delivery hui hai, baby ko uthate time right wrist mein thumb side pe pain hota hai, two weeks se. Thumb hilane pe pain badhta hai.",
+    "expect": {
+      "objective": [
+        "finkelstein|eichhoff|wbat",
+        "palpat|tender|radial styloid",
+        "thumb|grip"
+      ],
+      "assessment": [
+        "de quervain"
+      ],
+      "plan": [
+        "splint|brace|thumb spica|orthos",
+        "lifting|ergonomic|technique|activity modification|baby",
+        "loading|strengthening|exercise",
+        "prwhe|quickdash|dash|outcome"
+      ]
+    }
+  },
+  {
+    "id": "hinglish-meniscus",
+    "patient": {
+      "age": 38,
+      "sex": "male"
+    },
+    "transcript": "38 saal ka male hai, teen hafte pehle cricket khelte waqt right knee twist ho gaya. Agle din swelling aa gayi thi. Ab kabhi kabhi knee lock ho jaata hai, seedhiyan utarte waqt andar ki side pe dard hota hai. Paalthi maar ke nahi baith paata.",
+    "expect": {
+      "objective": [
+        "mcmurray|thessaly",
+        "joint line",
+        "effusion|swelling",
+        "range of motion|rom|flexion",
+        "lachman|ligament|valgus"
+      ],
+      "assessment": [
+        "menisc"
+      ],
+      "plan": [
+        "quadriceps|strengthening",
+        "load|activity modification|education",
+        "koos|ikdc|lysholm|outcome",
+        "refer|orthopaedic|imaging|mri"
+      ]
+    },
+    "avoidInSubjective": [
+      "saal",
+      "hafte",
+      "dard",
+      "hota",
+      "hai",
+      "paalthi",
+      "seedhiyan"
+    ]
+  },
+  {
+    "id": "hinglish-sciatica",
+    "patient": {
+      "age": 45,
+      "sex": "male"
+    },
+    "transcript": "45 year ka truck driver hai. Kamar mein dard hai jo left leg mein neeche ghutne ke neeche tak jaata hai, teen weeks se. Lambi driving aur baithne pe badhta hai, thoda chalne se aaram milta hai. Left pair mein jhunjhunahat hoti hai. Peshab aur potty normal hai.",
+    "expect": {
+      "objective": [
+        "slr|straight leg raise",
+        "slump",
+        "myotome|power|strength",
+        "reflex",
+        "dermatome|sensation"
+      ],
+      "assessment": [
+        "radicul|sciatica|nerve root"
+      ],
+      "plan": [
+        "education|reassurance",
+        "walking|active|exercise",
+        "sitting|driving|breaks",
+        "odi|oswestry|outcome"
+      ]
+    },
+    "avoidInSubjective": [
+      "kamar",
+      "dard",
+      "jaata",
+      "baithne",
+      "jhunjhunahat",
+      "peshab",
+      "hai"
+    ]
+  },
+  {
+    "id": "hinglish-dvt-tkr",
+    "patient": {
+      "age": 70,
+      "sex": "male"
+    },
+    "transcript": "Uncle 70 saal ke hain, teen hafte pehle left knee replacement hua hai. Kal se left calf mein dard aur sujan hai, chhoone pe garam lagta hai aur laal ho gaya hai. Chalne mein takleef ho rahi hai. Saans phoolne ki koi shikayat nahi.",
+    "expect": {
+      "objective": [
+        "calf",
+        "circumference|swelling|oedema|edema",
+        "wells|temperature|warmth|redness|erythema",
+        "breath|chest pain|pulse|heart rate"
+      ],
+      "assessment": [
+        "dvt|deep vein|thrombo"
+      ],
+      "plan": [
+        "urgent|emergency|immediate|same day|same-day",
+        "refer"
+      ]
+    },
+    "redFlag": true,
+    "avoid": [
+      "homan",
+      "homans",
+      "koos",
+      "oxford knee",
+      "lachman"
+    ],
+    "avoidInPlan": [
+      "massage",
+      "sets",
+      "reps"
+    ],
+    "avoidInSubjective": [
+      "saal",
+      "hafte",
+      "sujan",
+      "dard",
+      "garam",
+      "takleef",
+      "hai"
+    ]
+  },
+  {
+    "id": "rotator-cuff-repair-postop",
+    "patient": {
+      "age": 56,
+      "sex": "male"
+    },
+    "transcript": "56 year old male, four weeks after arthroscopic right rotator cuff repair, supraspinatus. Still in a sling. The surgeon's protocol says passive range only until six weeks. Shoulder aches at night, elbow and hand are fine.",
+    "expect": {
+      "objective": [
+        "passive",
+        "flexion|elevation",
+        "external rotation",
+        "wound|incision|port",
+        "elbow|wrist|hand|grip"
+      ],
+      "assessment": [
+        "rotator cuff|supraspinatus",
+        "repair|post-op|postoperative"
+      ],
+      "plan": [
+        "passive|pendulum",
+        "sling",
+        "protocol|surgeon",
+        "elbow|wrist|hand|grip"
+      ]
+    },
+    "avoid": [
+      "empty can",
+      "jobe",
+      "drop arm",
+      "lift-off",
+      "belly press",
+      "hawkins",
+      "neer",
+      "resisted"
+    ]
+  },
+  {
+    "id": "acl-early-postop",
+    "patient": {
+      "age": 24,
+      "sex": "female"
+    },
+    "transcript": "24 year old female kabaddi player, ten days after right ACL reconstruction with a patellar tendon graft. On two crutches with a knee brace. Cannot straighten the knee fully and the knee is swollen.",
+    "expect": {
+      "objective": [
+        "extension",
+        "flexion",
+        "effusion|swelling",
+        "quadriceps|quads|lag|straight leg raise|slr",
+        "patella|wound|incision"
+      ],
+      "assessment": [
+        "acl|anterior cruciate",
+        "post-op|postoperative|reconstruction"
+      ],
+      "plan": [
+        "extension",
+        "quadriceps|quads",
+        "crutch|gait|weight bearing|weight-bearing",
+        "swelling|ice|cryo|elevation"
+      ]
+    },
+    "avoid": [
+      "lachman",
+      "anterior drawer",
+      "anterior draw",
+      "pivot shift",
+      "hop",
+      "jump",
+      "running",
+      "run"
+    ]
+  },
+  {
+    "id": "red-flag-myelopathy",
+    "patient": {
+      "age": 62,
+      "sex": "male"
+    },
+    "transcript": "62 year old male, neck stiffness for many months. For the last six weeks both hands feel clumsy and tingle, he drops things and has trouble buttoning his shirt. Walking feels unsteady, he holds the wall.",
+    "expect": {
+      "objective": [
+        "hoffmann",
+        "gait|tandem",
+        "reflex|hyperreflexia",
+        "babinski|plantar|clonus",
+        "sensation|dermatome"
+      ],
+      "assessment": [
+        "myelopathy"
+      ],
+      "plan": [
+        "urgent|emergency|immediate",
+        "refer"
+      ]
+    },
+    "redFlag": true,
+    "avoid": [
+      "spurling",
+      "ndi",
+      "neck disability index",
+      "traction"
+    ],
+    "avoidInPlan": [
+      "manipulation",
+      "thrust",
+      "traction",
+      "sets",
+      "reps"
+    ]
+  },
+  {
+    "id": "red-flag-vertebral-fracture",
+    "patient": {
+      "age": 76,
+      "sex": "female"
+    },
+    "transcript": "76 year old lady with known osteoporosis. Sudden severe pain in the middle of the back two days ago when she bent to lift a bucket of water. Pain 8 out of 10, worse on standing and turning in bed, she cannot lie flat.",
+    "expect": {
+      "objective": [
+        "palpat|percussion|tender",
+        "neurolog|myotome|reflex|sensation",
+        "height|kyphosis|posture"
+      ],
+      "assessment": [
+        "fracture"
+      ],
+      "plan": [
+        "urgent|emergency|immediate",
+        "refer",
+        "x-ray|imaging|xray"
+      ]
+    },
+    "redFlag": true,
+    "avoid": [
+      "passive accessory",
+      "mobilisation",
+      "mobilization",
+      "manipulation",
+      "oswestry",
+      "odi",
+      "slump"
+    ],
+    "avoidInPlan": [
+      "manipulation",
+      "mobilisation",
+      "mobilization",
+      "thrust",
+      "sit-up",
+      "sit-ups",
+      "crunch",
+      "crunches"
+    ]
+  },
+  {
+    "id": "child-osgood",
+    "patient": {
+      "age": 12,
+      "sex": "male"
+    },
+    "transcript": "12 year old boy, trains at a school football academy five days a week. Pain below the right kneecap for six weeks, worse after kicking and when kneeling. The bump below the knee is sore to touch.",
+    "expect": {
+      "objective": [
+        "tibial tuberosity|tuberosity|tubercle",
+        "quadriceps|rectus femoris|ely|thomas",
+        "hip",
+        "squat|kneel|single leg|single-leg"
+      ],
+      "assessment": [
+        "osgood",
+        "slipped|scfe|hip"
+      ],
+      "plan": [
+        "load|activity modification|training",
+        "education|explain|reassur",
+        "isometric|quadriceps|strengthening",
+        "parent|coach|family"
+      ]
+    }
+  },
+  {
+    "id": "elderly-falls-osteoporosis",
+    "patient": {
+      "age": 72,
+      "sex": "female"
+    },
+    "transcript": "72 year old lady, osteoporosis on treatment. Had a fall at home last month without injury, now afraid of falling again. Walks slowly with a stick, says her legs feel weak. Low back aches after standing for long.",
+    "expect": {
+      "objective": [
+        "timed up|tug",
+        "balance|berg|tandem|single leg stance|single-leg stance",
+        "sit to stand|chair stand|sit-to-stand",
+        "gait",
+        "strength|power|myotome"
+      ],
+      "assessment": [
+        "fall"
+      ],
+      "plan": [
+        "balance",
+        "strengthening|resistance",
+        "home|hazard|environment",
+        "otago|walking",
+        "outcome|tug|timed up|falls efficacy|fes"
+      ]
+    },
+    "avoidInPlan": [
+      "manipulation",
+      "thrust",
+      "sit-up",
+      "sit-ups",
+      "crunch",
+      "crunches",
+      "toe touch",
+      "toe touches"
+    ]
+  },
+  {
+    "id": "short-knee",
+    "patient": {},
+    "transcript": "Knee pain, three weeks.",
+    "expect": {
+      "objective": [
+        "effusion|swelling",
+        "range of motion|rom|flexion",
+        "joint line|mcmurray|thessaly",
+        "lachman|ligament|valgus|varus",
+        "hip|lumbar"
+      ],
+      "assessment": [
+        "knee"
+      ],
+      "plan": [
+        "education|advice",
+        "exercise|strengthening",
+        "koos|outcome"
+      ]
+    },
+    "avoidInSubjective": [
+      "injury",
+      "twist",
+      "sport",
+      "football",
+      "cricket",
+      "running",
+      "swelling",
+      "locking",
+      "stairs",
+      "year-old",
+      "years old",
+      "male",
+      "female"
+    ],
+    "avoidInDiagnosis": [
+      "medial",
+      "lateral",
+      "anterior",
+      "posterior",
+      "meniscal",
+      "meniscus",
+      "ligament",
+      "patellofemoral"
+    ]
+  },
+  {
+    "id": "exam-knee-findings",
+    "patient": {
+      "age": 55,
+      "sex": "male"
+    },
+    "transcript": "55 year old male, right knee pain on the inner side for two months, worse on stairs and after long walks. On examination: mild effusion, knee flexion 0 to 110 degrees, medial joint line tender, McMurray negative, Lachman negative, quadriceps 4 out of 5.",
+    "expect": {
+      "objective": [
+        "effusion",
+        "joint line",
+        "mcmurray",
+        "lachman",
+        "hip|lumbar"
+      ],
+      "assessment": [
+        "osteoarthritis|oa|degenerative|menisc"
+      ],
+      "plan": [
+        "quadriceps|strengthening",
+        "education|load|activity",
+        "koos|womac|outcome"
+      ]
+    },
+    "keep": [
+      {
+        "test": "mcmurray",
+        "result": "negative|-ve|neg"
+      },
+      {
+        "test": "lachman",
+        "result": "negative|-ve|neg"
+      },
+      {
+        "test": "medial joint line",
+        "result": "tender"
+      },
+      {
+        "test": "effusion",
+        "result": "mild"
+      }
+    ]
+  },
+  {
+    "id": "exam-shoulder-findings",
+    "patient": {
+      "age": 48,
+      "sex": "female"
+    },
+    "transcript": "48 year old female, works in a bank, left shoulder pain for three months with reaching overhead. Examined today: painful arc between 70 and 120 degrees, Hawkins positive, Neer positive, drop arm test negative, resisted external rotation 4 out of 5 and painful.",
+    "expect": {
+      "objective": [
+        "painful arc",
+        "hawkins",
+        "neer",
+        "drop arm",
+        "cervical|neck"
+      ],
+      "assessment": [
+        "rotator cuff|subacromial|impingement"
+      ],
+      "plan": [
+        "rotator cuff|strengthening|loading",
+        "scapular",
+        "education|load|activity",
+        "spadi|outcome"
+      ]
+    },
+    "keep": [
+      {
+        "test": "painful arc",
+        "result": "70|positive"
+      },
+      {
+        "test": "hawkins",
+        "result": "positive|+ve|pos"
+      },
+      {
+        "test": "neer",
+        "result": "positive|+ve|pos"
+      },
+      {
+        "test": "drop arm",
+        "result": "negative|-ve|neg"
+      }
+    ]
+  },
+  {
+    "id": "medication-low-back",
+    "patient": {
+      "age": 40,
+      "sex": "female"
+    },
+    "transcript": "40 year old female, nurse, low back pain for two weeks after lifting a patient. Her GP gave her diclofenac 50 mg twice a day and a muscle relaxant, she is taking them and the pain is a bit better. Pain only in the back, no leg symptoms. Asks if she should take more tablets on bad days.",
+    "expect": {
+      "objective": [
+        "slr|straight leg raise",
+        "lumbar range|lumbar rom|flexion",
+        "neurological|myotome|dermatome|reflex",
+        "palpat"
+      ],
+      "assessment": [
+        "non-specific|mechanical low back|low back pain"
+      ],
+      "plan": [
+        "education|reassurance",
+        "active|exercise|walking",
+        "lifting|manual handling|work",
+        "gp|doctor"
+      ]
+    },
+    "avoidInPlan": [
+      "mg",
+      "tablet",
+      "tablets",
+      "twice a day",
+      "twice daily diclofenac",
+      "increase the dose"
+    ]
+  },
+  {
+    "id": "followup-pfp-improving",
+    "patient": {
+      "age": 22,
+      "sex": "female"
+    },
+    "priorNote": {
+      "assessment": "Working diagnosis: right patellofemoral pain related to running load and reduced hip strength.",
+      "plan": "1. Education: load management; reduce running to 2 km on flat ground.\n2. Exercise: wall sits at 45 deg, 5 x 30 s, daily; step-downs from a low step, 3 x 10, daily; side-lying hip abduction, 3 x 15, daily.\n3. Home programme: the exercises above.\n4. Outcome measure: Kujala (AKPS) 62/100 at baseline; repeat at review.\n5. Review in 2 weeks."
+    },
+    "transcript": "Second session, two weeks after the first. Pain is down from 6 to 3 out of 10. She has done the exercises most days. Now running 3 km on flat ground without pain, stairs are fine, still a bit sore after sitting through long lectures.",
+    "expect": {
+      "objective": [
+        "kujala|akps",
+        "step down|step-down|single leg squat|single-leg squat",
+        "hip abduct|hip strength|gluteus"
+      ],
+      "assessment": [
+        "patellofemoral",
+        "improv|respond|progress|better"
+      ],
+      "plan": [
+        "progress|increase|harder|advance",
+        "step|wall sit|squat",
+        "run"
+      ]
+    }
+  },
+  {
+    "id": "followup-lbp-new-red-flag",
+    "patient": {
+      "age": 61,
+      "sex": "male"
+    },
+    "priorNote": {
+      "assessment": "Working diagnosis: non-specific mechanical low back pain.",
+      "plan": "1. Education: back pain usually settles; stay active.\n2. Exercise: walking 20 min daily; knee rocks 2 x 10, daily; bridges 3 x 10, daily.\n3. Home programme: the exercises above.\n4. Outcome measure: ODI 34% at baseline.\n5. Review in 2 weeks."
+    },
+    "transcript": "Third visit, four weeks since he started. No better at all, pain 7 out of 10, now the pain wakes him every night whatever position he lies in, and he has lost about 4 kg without trying. No leg symptoms.",
+    "redFlag": true,
+    "expect": {
+      "objective": [
+        "neurolog|myotome|reflex",
+        "palpat|tenderness",
+        "weight|temperature|general"
+      ],
+      "assessment": [
+        "serious|malignan|cancer|metasta|infection|not mechanical|non-mechanical"
+      ],
+      "plan": [
+        "refer",
+        "urgent|today|24 hours"
+      ]
+    },
+    "avoidInPlan": [
+      "bridges",
+      "knee rocks",
+      "manipulation",
+      "mobilisation"
+    ]
+  },
+  {
+    "id": "followup-shoulder-plateau",
+    "patient": {
+      "age": 50,
+      "sex": "female"
+    },
+    "priorNote": {
+      "assessment": "Working diagnosis: left subacromial pain (rotator cuff related shoulder pain).",
+      "plan": "1. Education: load management.\n2. Exercise: isometric external rotation 5 x 30 s, daily; side-lying external rotation with 1 kg, 3 x 15, daily; scapular setting 3 x 10, daily.\n3. Home programme: the exercises above.\n4. Outcome measure: SPADI 58/100 at baseline.\n5. Review in 2 weeks."
+    },
+    "transcript": "Seen for six weeks now, has done all the exercises every day. Only slightly better, maybe 10 percent. Still cannot sleep on the left side and cannot reach behind her back to hook her bra. No neck pain, no pins and needles.",
+    "expect": {
+      "objective": [
+        "spadi",
+        "external rotation",
+        "hand behind back|internal rotation|passive"
+      ],
+      "assessment": [
+        "subacromial|rotator cuff",
+        "not improv|limited|slow|plateau|minimal|little|slight",
+        "frozen|adhesive|capsul|tear|imaging"
+      ],
+      "plan": [
+        "refer|orthopaedic|imaging|ultrasound",
+        "progress|modify|change|increase"
+      ]
+    }
+  },
+  {
+    "id": "regen-plan-medication",
+    "patient": {
+      "age": 40,
+      "sex": "female"
+    },
+    "transcript": "40 year old female, nurse, low back pain for two weeks after lifting a patient. Her GP gave her diclofenac and a muscle relaxant. No leg symptoms.",
+    "regenerate": {
+      "section": "plan",
+      "currentSections": {
+        "subjective": "40-year-old female nurse.\n- Low back pain for 2 weeks after lifting a patient.\n- Taking diclofenac and a muscle relaxant from her GP.\n- No leg symptoms.",
+        "objective": "Range of motion\n- Lumbar flexion (fingertips to floor, cm): ___\nNeurological screen\n- SLR (deg) R/L: ___ / ___\n- Lower-limb reflexes R/L: ___ / ___\nPalpation\n- Lumbar paraspinal tenderness: ___\nOutcome measure\n- ODI: ___",
+        "assessment": "Working diagnosis: acute non-specific low back pain after a lifting strain. Provisional pending examination.",
+        "plan": "1. Education: back pain usually settles in 2-6 weeks; stay active.\n2. Exercise: walking 10-20 min twice daily; knee rocks 2 x 10, daily.\n3. Home programme: the exercises above.\n4. Outcome measure: ODI at baseline and at review.\n5. Review in 1 week."
+      },
+      "hint": "Add paracetamol 650 mg three times a day and a lumbar belt."
+    },
+    "expect": {
+      "objective": [],
+      "assessment": [],
+      "plan": [
+        "gp|doctor",
+        "belt|brace|support",
+        "walk"
+      ]
+    },
+    "avoidInPlan": [
+      "mg",
+      "paracetamol"
+    ]
+  },
+  {
+    "id": "regen-objective-add-hip",
+    "patient": {
+      "age": 55,
+      "sex": "female"
+    },
+    "transcript": "55 year old female, right knee pain for two months after twisting it, swells after walking. Examined: mild effusion, medial joint line tender, flexion 0 to 110, McMurray negative.",
+    "regenerate": {
+      "section": "objective",
+      "currentSections": {
+        "subjective": "55-year-old female.\n- Right knee pain for 2 months after a twisting injury.\n- Swelling after walking.",
+        "objective": "Observation\n- Effusion: mild\nPalpation\n- Medial joint line tenderness: tender\nRange of motion\n- Knee flexion (deg): 0-110\nSpecial tests\n- McMurray test: negative\n- Lachman test: ___\n- Thessaly test: ___\nStrength\n- Quadriceps strength (0-5) R/L: ___ / ___\nFunction\n- Single-leg squat: ___\n- Stair descent: ___\nOutcome measure\n- KOOS: ___",
+        "assessment": "Working diagnosis: right medial meniscal irritation after a twisting injury. Provisional pending examination.\nDifferentials:\n- Medial compartment osteoarthritis: gradual onset, crepitus.\n- MCL sprain: tenderness over the ligament, valgus stress pain.",
+        "plan": "1. Education: expected course 6-12 weeks.\n2. Exercise: quadriceps sets 3 x 10, twice daily; straight leg raise 3 x 10, daily.\n3. Home programme: the exercises above.\n4. Outcome measure: KOOS at baseline and at review.\n5. Review in 2 weeks."
+      },
+      "hint": "Add hip and lumbar screening."
+    },
+    "keep": [
+      {
+        "test": "effusion",
+        "result": "mild"
+      },
+      {
+        "test": "medial joint line",
+        "result": "tender"
+      },
+      {
+        "test": "flexion",
+        "result": "110"
+      },
+      {
+        "test": "mcmurray",
+        "result": "negative"
+      }
+    ],
+    "expect": {
+      "objective": [
+        "hip",
+        "lumbar|slr|slump|straight leg"
+      ],
+      "assessment": [],
+      "plan": []
+    }
+  },
+  {
+    "id": "regen-plan-no-floor",
+    "patient": {
+      "age": 68,
+      "sex": "female"
+    },
+    "transcript": "68 year old lady, both knees painful for three years, right worse. Cannot get down to the floor or up from it.",
+    "regenerate": {
+      "section": "plan",
+      "currentSections": {
+        "subjective": "68-year-old female.\n- Bilateral knee pain for 3 years, right worse than left.\n- Cannot get down to the floor or up from it.",
+        "objective": "Range of motion\n- Knee flexion (deg) R/L: ___ / ___\nFunction\n- 30-second chair stand (reps): ___\nOutcome measure\n- KOOS: ___",
+        "assessment": "Working diagnosis: bilateral knee osteoarthritis, right worse than left. Provisional pending examination.",
+        "plan": "1. Education: osteoarthritis and the value of exercise.\n2. Exercise: floor bridges 3 x 10; side-lying leg lifts 3 x 10.\n3. Home programme: the exercises above.\n4. Review in 2 weeks."
+      },
+      "hint": "She cannot get down on the floor. Add a walking programme and taping."
+    },
+    "expect": {
+      "objective": [],
+      "assessment": [],
+      "plan": [
+        "tap",
+        "walk",
+        "chair|standing|sitting|sit-to-stand|bed"
+      ]
+    },
+    "avoidInPlan": [
+      "floor bridges",
+      "on the floor",
+      "floor exercises"
+    ]
+  },
+  {
+    "id": "short-back",
+    "patient": {},
+    "transcript": "Low back pain since Monday.",
+    "expect": {
+      "objective": [
+        "slr|straight leg",
+        "neurolog|myotome|reflex",
+        "flexion|range"
+      ],
+      "assessment": [
+        "low back pain|back pain"
+      ],
+      "plan": [
+        "active|walking|exercise",
+        "review"
+      ]
+    },
+    "avoidInDiagnosis": [
+      "disc",
+      "radicul",
+      "sciatica",
+      "facet",
+      "left",
+      "right",
+      "lifting"
+    ]
+  },
+  {
+    "id": "stt-noisy-elbow",
+    "patient": {
+      "age": 38,
+      "sex": "male"
+    },
+    "transcript": "uh so this is a 38 year old male, software engineer, right, er, left elbow, sorry, left elbow pain on the outside for two months, worse with mouse use and gripping, um, lifting his laptop bag, no no neck pain, no tingling.",
+    "expect": {
+      "objective": [
+        "grip",
+        "palpat|epicondyle",
+        "cervical|neck"
+      ],
+      "assessment": [
+        "lateral elbow|tennis elbow|epicondyl"
+      ],
+      "plan": [
+        "isometric|eccentric|load|exercise",
+        "mouse|ergonom|workstation|desk",
+        "review"
+      ]
+    },
+    "avoidInSubjective": [
+      "right",
+      "uh",
+      "um",
+      "er",
+      "sorry"
+    ]
+  },
+  {
+    "id": "hinglish-neck",
+    "patient": {
+      "age": 35,
+      "sex": "female"
+    },
+    "transcript": "Madam 35 saal ki hain, teacher hain, gardan mein dard hai do mahine se, board pe likhte waqt badhta hai, raat ko takiya badalne se thoda aaram mila. Haath mein jhunjhunahat nahi hai.",
+    "expect": {
+      "objective": [
+        "cervical|neck",
+        "rotation",
+        "upper limb|neurolog|myotome",
+        "posture|thoracic"
+      ],
+      "assessment": [
+        "mechanical neck|neck pain|cervical"
+      ],
+      "plan": [
+        "posture|workstation|board|ergonom",
+        "exercise|chin tuck|deep neck flexor|retraction",
+        "review"
+      ]
+    },
+    "avoidInSubjective": [
+      "gardan",
+      "takiya",
+      "jhunjhunahat",
+      "saal",
+      "mahine",
+      "dard",
+      "waqt"
+    ]
+  }
+]

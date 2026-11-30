@@ -1,0 +1,17 @@
+# Only backend/, shared/ and the root manifests are copied into the API image.
+# Everything else, and every env file, stays out of the build context.
+**/node_modules
+**/.env
+**/.env.*
+!**/.env.example
+**/tmp
+**/dist
+mobile/android
+mobile/.expo
+mobile/releases
+reports
+# Hidden top-level folders: git data, editor and local tool settings.
+.*
+**/*.apk
+**/*.log
+backend/tests

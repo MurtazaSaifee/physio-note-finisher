@@ -1,0 +1,77 @@
+{
+  "name": "physio-note-finisher",
+  "version": "0.1.0",
+  "private": true,
+  "main": "mobile/index.js",
+  "dependencies": {
+    "expo-asset": "~58.0.21",
+    "expo-status-bar": "~58.0.5",
+    "react": "19.3.0",
+    "react-native": "0.88.1",
+    "react-native-svg": "15.16.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "@types/react": "~19.3.3",
+    "eslint": "^9.39.5",
+    "eslint-plugin-react-hooks": "^5.2.0",
+    "globals": "^17.14.0",
+    "react-test-renderer": "19.3.0",
+    "typescript-eslint": "^8.74.0",
+    "vitest": "^4.1.12"
+  },
+  "workspaces": [
+    "mobile",
+    "backend",
+    "shared"
+  ],
+  "scripts": {
+    "setup": "node scripts/local-setup.cjs",
+    "db:setup": "node scripts/local-setup.cjs",
+    "db:reset": "docker compose down -v && node scripts/local-setup.cjs",
+    "dev": "npm --workspace backend run dev",
+    "android": "npm --workspace mobile run android",
+    "lint": "eslint .",
+    "test:ci:backend": "node -e 'const cp=require(\"child_process\");const env={...process.env};delete env.DATABASE_URL;cp.execSync(\"npm --workspace backend test\",{stdio:\"inherit\",env});'",
+    "typecheck": "node -e 'const fs=require(\"fs\");const cp=require(\"child_process\");for(const ws of [\"mobile\",\"backend\",\"shared\"]){if(fs.existsSync(ws+\"/package.json\")){cp.execSync(\"npm --workspace \"+ws+\" run typecheck --if-present\",{stdio:\"inherit\"});}}'",
+    "test": "node -e 'const fs=require(\"fs\");const cp=require(\"child_process\");for(const ws of [\"mobile\",\"backend\",\"shared\"]){if(fs.existsSync(ws+\"/package.json\")){cp.execSync(\"npm --workspace \"+ws+\" run test --if-present\",{stdio:\"inherit\"});}}'",
+    "react-doctor": "node scripts/react-doctor.cjs",
+    "demo": "bash scripts/emulator-dev-up.sh",
+    "demo:seed": "bash scripts/seed-demo-data.sh",
+    "demo:stop": "bash scripts/emulator-dev-down.sh",
+    "verify:local": "node scripts/verify-local.cjs",
+    "doctor": "node scripts/local-doctor.cjs all",
+    "doctor:prisma": "node scripts/local-doctor.cjs prisma",
+    "doctor:android": "node scripts/local-doctor.cjs android",
+    "e2e:android:local": "maestro test -e APP_ID=${APP_ID:-com.murtazasaifee.physionotefinisher.debug} -e LOGIN_EMAIL=${LOGIN_EMAIL:-clinician@example.com} -e LOGIN_PASSWORD=${LOGIN_PASSWORD:-password123} -e API_URL=${API_URL:-http://localhost:3000} mobile/.maestro/local/regression.yml",
+    "audit:gate": "node scripts/audit-gate.cjs",
+    "api:tour": "bash scripts/api-tour.sh"
+  },
+  "overrides": {
+    "@babel/core": "7.29.7",
+    "fast-uri": "3.1.9",
+    "hono": "4.12.30",
+    "js-yaml": "3.15.2",
+    "qs": "6.17.1",
+    "shell-quote": "1.12.0",
+    "@react-native/dev-middleware": {
+      "ws": "7.5.11"
+    },
+    "metro": {
+      "ws": "7.5.11"
+    },
+    "react-devtools-core": {
+      "ws": "7.5.11"
+    },
+    "react-native": {
+      "ws": "7.5.11"
+    },
+    "effect": "3.22.5",
+    "@expo/fingerprint": {
+      "minimatch": "11.0.9"
+    }
+  },
+  "engines": {
+    "node": ">=20.19.0"
+  }
+}

@@ -1,0 +1,57 @@
+{
+  "name": "@physio/mobile",
+  "version": "0.1.0",
+  "private": true,
+  "main": "index.js",
+  "scripts": {
+    "start": "expo start",
+    "android": "expo run:android",
+    "ios": "expo run:ios",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build:android:production": "eas build --platform android --profile production",
+    "submit:android:internal": "eas submit --platform android --profile production"
+  },
+  "dependencies": {
+    "@expo-google-fonts/manrope": "^0.4.2",
+    "@expo-google-fonts/public-sans": "^0.4.2",
+    "@hookform/resolvers": "^5.9.2",
+    "@react-native-community/datetimepicker": "9.2.1",
+    "@react-native-community/netinfo": "12.0.1",
+    "@tanstack/react-query": "^5.99.0",
+    "expo": "58.1.0",
+    "expo-asset": "~58.0.21",
+    "expo-audio": "~58.0.12",
+    "expo-clipboard": "~58.0.4",
+    "expo-crypto": "~58.0.9",
+    "expo-file-system": "~58.0.15",
+    "expo-font": "~58.0.12",
+    "expo-notifications": "~58.1.10",
+    "expo-print": "~58.0.9",
+    "expo-secure-store": "~58.0.3",
+    "expo-sharing": "~58.0.24",
+    "expo-status-bar": "~58.0.5",
+    "lucide-react-native": "^1.11.0",
+    "react": "19.3.0",
+    "react-hook-form": "^7.72.1",
+    "react-native": "0.88.1",
+    "react-native-safe-area-context": "~5.11.1",
+    "react-native-svg": "15.16.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.9.0",
+    "@types/react": "~19.3.3",
+    "react-test-renderer": "19.3.0",
+    "typescript": "~6.0.3",
+    "vitest": "^4.1.12"
+  },
+  "expo": {
+    "doctor": {
+      "appConfigFieldsNotSyncedCheck": {
+        "enabled": false
+      }
+    }
+  }
+}
