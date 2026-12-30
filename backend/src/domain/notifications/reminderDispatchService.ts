@@ -6,6 +6,9 @@ import { isValidExpoPushToken } from "./reminderPreferenceService.js";
 
 const logger = createLogger({ component: "reminderDispatchService" });
 
+/** Expo errors that sending the same message again cannot fix. */
+const PERMANENT_PUSH_ERRORS = new Set(["DeviceNotRegistered", "MessageTooBig", "DeveloperError"]);
+
 export function buildReminderText(patientName: string, scheduledAt: string): string {
   const date = new Date(scheduledAt);
   const month = date.toLocaleString("en-US", { month: "long", timeZone: "UTC" });
@@ -68,6 +71,10 @@ export async function findDueReminderDispatches(now: Date) {
  * Processes all due reminder dispatches: validates tokens, sends push notifications,
  * and records results durably. Only includes appointment reminder metadata —
  * no SOAP, transcript, or diagnosis content.
+ *
+ * A passing error leaves the reminder pending, so the next run sends it. Once
+ * every reminder has had its turn the batch throws, which makes Lambda retry
+ * it and raise the alarm if it keeps failing.
  */
 export async function sendDueReminderBatch(
   now: Date,
@@ -80,9 +87,16 @@ export async function sendDueReminderBatch(
 
   let sent = 0;
   let failed = 0;
+  let toRetry = 0;
 
   for (const dispatch of dispatches) {
     try {
+      if (dispatch.scheduledAt <= now) {
+        await markDispatchFailed(dispatch.id, "The appointment started before this could be sent");
+        failed++;
+        continue;
+      }
+
       // Look up the device push token
       if (!dispatch.devicePushTokenId) {
         await markDispatchFailed(
@@ -143,22 +157,30 @@ export async function sendDueReminderBatch(
         const errorMsg = firstResult
           ? (firstResult.error ?? "Unknown push error")
           : "No push results returned";
-        await markDispatchFailed(dispatch.id, errorMsg);
-        failed++;
+        if (PERMANENT_PUSH_ERRORS.has(firstResult?.errorCode ?? "")) {
+          await markDispatchFailed(dispatch.id, errorMsg);
+          failed++;
+        } else {
+          toRetry++;
+          logger.warn("reminder.dispatch.will_retry", {
+            dispatchId: dispatch.id,
+            errorCode: firstResult?.errorCode ?? "unknown",
+          });
+        }
       }
     } catch (error) {
-      const message =
-        error instanceof Error ? error.message : "Unknown dispatch error";
-      await markDispatchFailed(dispatch.id, message);
-      failed++;
-      logger.error("reminder.dispatch.failed", {
+      toRetry++;
+      logger.error("reminder.dispatch.will_retry", {
         dispatchId: dispatch.id,
         errorClass: error instanceof Error ? error.name : "UnknownError",
-        message,
+        message: error instanceof Error ? error.message : "Unknown dispatch error",
       });
     }
   }
 
+  if (toRetry > 0) {
+    throw new Error(`${toRetry} reminder(s) could not be sent yet (${sent} sent, ${failed} failed)`);
+  }
   return { sent, failed };
 }
 

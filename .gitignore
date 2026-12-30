@@ -46,5 +46,9 @@ screenshots/
 # Output of scripts/api-tour.sh
 physio-note-export.pdf
 
+# Terraform backend settings
+infra/backend.hcl
+infra/tfplan
+
 # SOAP eval outputs (scripts/soap-eval.ts)
 backend/evals/soap/results/

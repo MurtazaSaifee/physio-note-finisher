@@ -9,6 +9,7 @@
 mobile/android
 mobile/.expo
 mobile/releases
+infra
 reports
 # Hidden top-level folders: git data, editor and local tool settings.
 .*

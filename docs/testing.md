@@ -1,14 +1,14 @@
 # Testing
 
-Over 1,150 automated tests across 153 files, plus eight Maestro device flows. None of
+About 920 automated tests across 130 files, plus six Maestro device flows. None of
 them call a paid API or need a key.
 
 | Suite | Files | Tests | Runner |
 | --- | --- | --- | --- |
-| Backend (`backend/tests`) | 93 | 704 | Vitest + `fastify.inject` |
-| Mobile (`mobile/tests`) | 59 | 451 | Vitest + React Native Testing Library |
+| Backend (`backend/tests`) | 77 | 536 | Vitest + `fastify.inject` |
+| Mobile (`mobile/tests`) | 54 | 385 | Vitest + React Native Testing Library |
 | Shared contracts | 1 | 2 | Vitest |
-| Device flows (`mobile/.maestro`) | 8 flows | | Maestro on an Android emulator |
+| Device flows (`mobile/.maestro`) | 6 flows | | Maestro on an Android emulator |
 
 ## Commands
 

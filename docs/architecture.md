@@ -57,8 +57,15 @@ flowchart LR
   retries it, and puts it on the failed-jobs queue (which raises an alarm) when
   retries run out
   ([`jobDispatch.ts`](../backend/src/infrastructure/jobs/jobDispatch.ts)).
+  A worker claims a voice stage before it works on it and keeps renewing the
+  claim. A retry takes over once the claim runs out, so a killed worker does not
+  strand the job, while a duplicate message is ignored. A failed attempt goes
+  back to the queue, and the third marks the job failed so the clinician can
+  retry it
+  ([`voiceStageClaim.ts`](../backend/src/domain/voice/voiceStageClaim.ts)).
   A long-running worker reading SQS queues is still supported
-  (`JOB_DISPATCH=sqs`, [`entry/worker.ts`](../backend/src/entry/worker.ts)).
+  (`JOB_DISPATCH=sqs`, [`entry/worker.ts`](../backend/src/entry/worker.ts)), but
+  there an ordinary error marks a voice job failed on the first attempt.
 - **Database.** Each connection signs a short-lived IAM token, and the pool
   replaces connections that a frozen Lambda may have left stale
   ([`dsqlPool.ts`](../backend/src/data/dsqlPool.ts)). Migrations are

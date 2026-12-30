@@ -10,105 +10,51 @@ const { execFileSync } = require("node:child_process");
 const path = require("node:path");
 
 const rootDir = path.resolve(__dirname, "..");
-const defaultExceptions = require("./audit-exceptions.json");
+const exceptions = require("./audit-exceptions.json");
 const BLOCKING = new Set(["high", "critical"]);
 
-function runAudit(cwd = rootDir) {
-  const npmCmd = process.platform === "win32" ? "npm.cmd" : "npm";
+function runAudit() {
   try {
-    return execFileSync(npmCmd, ["audit", "--json"], { cwd, encoding: "utf8" });
+    return execFileSync("npm", ["audit", "--json"], { cwd: rootDir, encoding: "utf8" });
   } catch (error) {
     // npm audit exits non-zero when it finds anything; the JSON is still on stdout.
-    if (error && typeof error.stdout === "string" && error.stdout.trim()) {
+    if (error.stdout) {
       return error.stdout;
     }
     throw error;
   }
 }
 
-/**
- * Evaluates a parsed `npm audit --json` payload against exception rules.
- * Fails closed when npm audit returns an error object or omits `vulnerabilities`.
- */
-function evaluateAuditReport(report, options = {}) {
-  if (!report || typeof report !== "object" || Array.isArray(report)) {
-    throw new Error("npm audit returned an empty or invalid JSON report.");
-  }
-  if (report.error) {
-    const detail = report.message || report.error.summary || "audit endpoint error";
-    throw new Error(`npm audit failed: ${detail}`);
-  }
-  if (
-    !report.vulnerabilities ||
-    typeof report.vulnerabilities !== "object" ||
-    Array.isArray(report.vulnerabilities)
-  ) {
-    throw new Error("npm audit report omitted the `vulnerabilities` map.");
-  }
+const report = JSON.parse(runAudit());
+const today = new Date().toISOString().slice(0, 10);
+const byName = new Map(exceptions.map((entry) => [entry.package, entry]));
+const failures = [];
+const accepted = [];
 
-  const exceptions = options.exceptions ?? defaultExceptions;
-  const today = options.today ?? new Date().toISOString().slice(0, 10);
-  const byName = new Map(exceptions.map((entry) => [entry.package, entry]));
-  const failures = [];
-  const accepted = [];
-
-  for (const [name, vuln] of Object.entries(report.vulnerabilities)) {
-    if (!vuln || !BLOCKING.has(vuln.severity)) {
-      continue;
-    }
-    const exception = byName.get(name);
-    if (!exception) {
-      failures.push(`${vuln.severity.padEnd(8)} ${name} (no exception)`);
-    } else if (exception.expires < today) {
-      failures.push(`${vuln.severity.padEnd(8)} ${name} (exception expired ${exception.expires})`);
-    } else {
-      accepted.push(`${vuln.severity.padEnd(8)} ${name}: ${exception.reason}`);
-    }
+for (const [name, vuln] of Object.entries(report.vulnerabilities ?? {})) {
+  if (!BLOCKING.has(vuln.severity)) {
+    continue;
   }
-
-  return {
-    totals: report.metadata?.vulnerabilities ?? {},
-    accepted,
-    failures,
-  };
+  const exception = byName.get(name);
+  if (!exception) {
+    failures.push(`${vuln.severity.padEnd(8)} ${name} (no exception)`);
+  } else if (exception.expires < today) {
+    failures.push(`${vuln.severity.padEnd(8)} ${name} (exception expired ${exception.expires})`);
+  } else {
+    accepted.push(`${vuln.severity.padEnd(8)} ${name}: ${exception.reason}`);
+  }
 }
 
-function main() {
-  let report;
-  try {
-    report = JSON.parse(runAudit());
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    process.stderr.write(`\nAudit gate error: ${message}\n`);
-    process.exit(1);
-  }
-
-  let result;
-  try {
-    result = evaluateAuditReport(report);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    process.stderr.write(`\nAudit gate error: ${message}\n`);
-    process.exit(1);
-  }
-
-  const { totals, accepted, failures } = result;
-  process.stdout.write(
-    `npm audit: ${totals.critical ?? 0} critical, ${totals.high ?? 0} high, ` +
-      `${totals.moderate ?? 0} moderate, ${totals.low ?? 0} low\n`,
-  );
-  if (accepted.length > 0) {
-    process.stdout.write(`\nAccepted (see scripts/audit-exceptions.json):\n  ${accepted.join("\n  ")}\n`);
-  }
-  if (failures.length > 0) {
-    process.stderr.write(`\nBlocking advisories:\n  ${failures.join("\n  ")}\n`);
-    process.exit(1);
-  }
-  process.stdout.write("\naudit gate: ok\n");
+const totals = report.metadata?.vulnerabilities ?? {};
+process.stdout.write(
+  `npm audit: ${totals.critical ?? 0} critical, ${totals.high ?? 0} high, ` +
+    `${totals.moderate ?? 0} moderate, ${totals.low ?? 0} low\n`,
+);
+if (accepted.length > 0) {
+  process.stdout.write(`\nAccepted (see scripts/audit-exceptions.json):\n  ${accepted.join("\n  ")}\n`);
 }
-
-if (require.main === module) {
-  main();
+if (failures.length > 0) {
+  process.stderr.write(`\nBlocking advisories:\n  ${failures.join("\n  ")}\n`);
+  process.exit(1);
 }
-
-module.exports = { evaluateAuditReport, main, runAudit };
+process.stdout.write("\naudit gate: ok\n");

@@ -6,7 +6,6 @@ import { checkAudioLimits } from "./audioLimits.js";
 import {
   getVoiceJobStatus,
   markVoiceJobFailed,
-  markVoiceJobProcessing,
   markVoiceJobSucceeded,
   saveVoiceJobTranscript,
   type VoiceJobRecord,
@@ -17,14 +16,6 @@ const logger = createLogger({ component: "transcriptionService" });
 
 function isStrictVoiceRuntime(): boolean {
   return process.env.APP_ENV === "staging" || process.env.APP_ENV === "production";
-}
-
-export async function startTranscription(
-  store: VoiceJobStore,
-  jobId: string,
-  clinicId: string,
-): Promise<VoiceJobRecord> {
-  return markVoiceJobProcessing(store, jobId, clinicId);
 }
 
 export async function completeTranscription(

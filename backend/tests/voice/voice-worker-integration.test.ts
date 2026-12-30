@@ -4,7 +4,9 @@ import Fastify, { type FastifyInstance } from "fastify";
 import {
   createVoiceJobStore,
   enqueueTranscriptionJob,
+  getVoiceJobStatus,
   resetVoiceJobStore,
+  retryVoiceJob,
   type VoiceJobRecord,
   type VoiceJobStore,
 } from "../../src/domain/voice/voiceJobService.js";
@@ -622,5 +624,325 @@ describe("retry-stage boundaries: only failed stage re-enqueued", () => {
 
     // No queue add should have occurred
     expect(capturingQueue.calls).toHaveLength(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Background retries: what the worker Lambda does with a failed attempt
+// ---------------------------------------------------------------------------
+
+describe("background retries of a voice step", () => {
+  // Lambda gives an async event three tries: the first, then one about a
+  // minute later and one two minutes after that. A resolved call counts as
+  // success and ends them; only a rejected one leads to the next try and, at
+  // the end, to the failed-jobs queue.
+  const LAMBDA = { maxAttempts: 3 };
+  const ONE_MINUTE = 60_000;
+
+  let store: VoiceJobStore;
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    resetVoiceJobStore();
+    store = createVoiceJobStore();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  type Providers = {
+    stt?: SttProvider;
+    soap?: ClinicalNoteProvider;
+    summary?: PatientSummaryProvider;
+    queue?: StageQueue;
+  };
+
+  function deliver(jobName: string, jobId: string, providers: Providers = {}): Promise<void> {
+    return processVoicePipelineJob(
+      jobName,
+      jobId,
+      store,
+      providers.stt ?? createFakeSttProvider(),
+      providers.soap ?? createFakeClinicalNoteProvider(),
+      providers.summary ?? createFakePatientSummaryProvider(),
+      providers.queue ?? createCapturingQueue(),
+      LAMBDA,
+    );
+  }
+
+  /** Starts an attempt that never finishes, then kills its process. */
+  async function dieDuring(jobName: string, jobId: string): Promise<void> {
+    let started: () => void = () => undefined;
+    const reachedProvider = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const hang = () => {
+      started();
+      return new Promise<never>(() => undefined);
+    };
+    void deliver(jobName, jobId, {
+      stt: { transcribe: hang },
+      soap: { generateSoapDraft: hang },
+      summary: { generatePatientSummary: hang },
+    });
+    await reachedProvider;
+    stopTimers();
+  }
+
+  /** A killed or frozen process runs no more timers, so its claim is not renewed. */
+  function stopTimers(): void {
+    const now = Date.now();
+    vi.clearAllTimers(); // also resets the fake clock
+    vi.setSystemTime(now);
+  }
+
+  async function queuedJob(step: "transcription" | "soap" | "summary"): Promise<VoiceJobRecord> {
+    const job = await createJobAtStage(store, `queued_${step}`, {
+      transcript: step !== "transcription",
+      soapDraft: step === "summary",
+    });
+    await putObject(job.storageKey!, Buffer.from("fake-audio-data-for-stt"), "audio/m4a");
+    return job;
+  }
+
+  const STEPS = [
+    ["transcription", "queued_soap"],
+    ["soap", "queued_summary"],
+    ["summary", "succeeded"],
+  ] as const;
+
+  it.each(STEPS)("a retry picks up a %s step whose worker was killed", async (step, nextStage) => {
+    const job = await queuedJob(step);
+    await dieDuring(step, job.jobId);
+
+    vi.advanceTimersByTime(ONE_MINUTE);
+    await deliver(step, job.jobId);
+
+    expect(await store.find(job.jobId)).toMatchObject({ stageState: nextStage, errorMessage: null });
+  });
+
+  it.each(STEPS)("retries a %s step after an ordinary error", async (step, nextStage) => {
+    const job = await queuedJob(step);
+    const failing = vi.fn().mockRejectedValue(new Error("provider had a bad minute"));
+    vi.stubEnv("APP_ENV", "staging");
+
+    await expect(
+      deliver(step, job.jobId, {
+        stt: { transcribe: failing },
+        soap: { generateSoapDraft: failing },
+        summary: { generatePatientSummary: failing },
+      }),
+    ).rejects.toThrow("provider had a bad minute");
+    // Not failed yet: the app keeps waiting instead of offering a manual retry.
+    expect(await store.find(job.jobId)).toMatchObject({
+      status: "queued",
+      stageState: `queued_${step}`,
+    });
+
+    vi.advanceTimersByTime(ONE_MINUTE);
+    await deliver(step, job.jobId);
+    vi.unstubAllEnvs();
+
+    expect(await store.find(job.jobId)).toMatchObject({ stageState: nextStage });
+  });
+
+  it("throws on all three attempts, then leaves the job failed and retryable by hand", async () => {
+    const job = await queuedJob("transcription");
+    const stt = { transcribe: vi.fn().mockRejectedValue(new Error("provider is down")) };
+
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      await expect(deliver("transcription", job.jobId, { stt })).rejects.toThrow("provider is down");
+      vi.advanceTimersByTime(2 * ONE_MINUTE);
+    }
+
+    expect(stt.transcribe).toHaveBeenCalledTimes(3);
+    expect(await store.find(job.jobId)).toMatchObject({
+      status: "failed",
+      stageState: "transcription_failed",
+      errorMessage: "Voice pipeline job failed",
+    });
+
+    // A manual retry starts again with three fresh attempts.
+    await retryVoiceJob(store, job.jobId, CLINIC_ID);
+    await expect(deliver("transcription", job.jobId, { stt })).rejects.toThrow("provider is down");
+    expect(await store.find(job.jobId)).toMatchObject({ status: "queued" });
+    await deliver("transcription", job.jobId);
+    expect(await store.find(job.jobId)).toMatchObject({ stageState: "queued_soap" });
+  });
+
+  it("shows a job whose last attempt was killed as failed, so it can be retried by hand", async () => {
+    const job = await queuedJob("soap");
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      expect(await getVoiceJobStatus(store, job.jobId, CLINIC_ID)).not.toMatchObject({
+        status: "failed",
+      });
+      await dieDuring("soap", job.jobId);
+      vi.advanceTimersByTime(ONE_MINUTE);
+    }
+
+    expect(await getVoiceJobStatus(store, job.jobId, CLINIC_ID)).toMatchObject({
+      status: "failed",
+      stageState: "soap_failed",
+    });
+    await retryVoiceJob(store, job.jobId, CLINIC_ID);
+    await deliver("soap", job.jobId);
+    expect(await store.find(job.jobId)).toMatchObject({ stageState: "queued_summary" });
+  });
+
+  it("releases jobs that got stuck before claims existed", async () => {
+    const job = await queuedJob("transcription");
+    await store.save({ ...job, status: "processing", stageState: "transcribing" });
+
+    vi.advanceTimersByTime(5 * ONE_MINUTE);
+    expect(await getVoiceJobStatus(store, job.jobId, CLINIC_ID)).toMatchObject({
+      status: "processing",
+    });
+
+    vi.advanceTimersByTime(6 * ONE_MINUTE);
+    expect(await retryVoiceJob(store, job.jobId, CLINIC_ID)).toMatchObject({
+      status: "queued",
+      stageState: "queued_transcription",
+    });
+  });
+
+  it("ignores a duplicate while the first attempt is still working, however long it takes", async () => {
+    const job = await queuedJob("transcription");
+    let finish: () => void = () => undefined;
+    const slow = createFakeSttProvider();
+    const result = await slow.transcribe(Buffer.alloc(0));
+    slow.transcribe.mockClear();
+    slow.transcribe.mockImplementation(
+      () => new Promise((resolve) => { finish = () => resolve(result); }),
+    );
+    const first = deliver("transcription", job.jobId, { stt: slow });
+    await vi.waitFor(() => expect(slow.transcribe).toHaveBeenCalled());
+
+    const duplicate = createFakeSttProvider();
+    for (let minute = 0; minute < 4; minute += 1) {
+      await vi.advanceTimersByTimeAsync(ONE_MINUTE);
+      await deliver("transcription", job.jobId, { stt: duplicate });
+    }
+    expect(duplicate.transcribe).not.toHaveBeenCalled();
+
+    finish();
+    await first;
+    expect(await store.find(job.jobId)).toMatchObject({ stageState: "queued_soap" });
+  });
+
+  it("lets only one of two simultaneous deliveries run the step", async () => {
+    const job = await queuedJob("transcription");
+    const stt = createFakeSttProvider();
+    const queue = createCapturingQueue();
+
+    await Promise.all([
+      deliver("transcription", job.jobId, { stt, queue }),
+      deliver("transcription", job.jobId, { stt, queue }),
+    ]);
+
+    expect(stt.transcribe).toHaveBeenCalledTimes(1);
+    expect(queue.calls).toHaveLength(1);
+  });
+
+  it("throws away the result of an attempt that lost its claim", async () => {
+    const job = await queuedJob("soap");
+    let finish: () => void = () => undefined;
+    const stalled = createFakeClinicalNoteProvider();
+    stalled.generateSoapDraft.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = () =>
+            resolve({ subjective: "late", objective: "late", assessment: "late", plan: "late" });
+        }),
+    );
+    const first = deliver("soap", job.jobId, { soap: stalled });
+    await vi.waitFor(() => expect(stalled.generateSoapDraft).toHaveBeenCalled());
+    stopTimers();
+    vi.advanceTimersByTime(ONE_MINUTE);
+    await deliver("soap", job.jobId);
+
+    finish();
+    // Throwing makes Lambda look again; it then finds nothing left to do.
+    await expect(first).rejects.toThrow("taken over");
+    await deliver("soap", job.jobId);
+
+    const persisted = await store.find(job.jobId);
+    expect(persisted?.stageState).toBe("queued_summary");
+    expect(persisted?.soapDraft).toContain("Patellofemoral");
+    expect(persisted?.soapDraft).not.toContain("late");
+  });
+
+  it("starts the next step on a retry when the first handoff failed, without redoing the work", async () => {
+    const job = await queuedJob("transcription");
+    const stt = createFakeSttProvider();
+    const brokenQueue: StageQueue = { add: vi.fn().mockRejectedValue(new Error("throttled")) };
+    const queue = createCapturingQueue();
+
+    await expect(
+      deliver("transcription", job.jobId, { stt, queue: brokenQueue }),
+    ).rejects.toThrow("throttled");
+    vi.advanceTimersByTime(ONE_MINUTE);
+    await deliver("transcription", job.jobId, { stt, queue });
+
+    expect(stt.transcribe).toHaveBeenCalledTimes(1);
+    expect(queue.calls.map((call) => call.name)).toEqual(["soap"]);
+
+    // Once handed over, the same message again is stale.
+    await deliver("transcription", job.jobId, { stt, queue });
+    expect(queue.calls).toHaveLength(1);
+  });
+
+  it("still runs the next step when the previous worker clears its claim at the same moment", async () => {
+    const job = await queuedJob("soap");
+    const handingOver = {
+      ...job,
+      claimId: "transcription-attempt",
+      claimExpiresAt: new Date(Date.now() + 30_000).toISOString(),
+      stageAttempts: 1,
+    };
+    await store.save(handingOver);
+    vi.spyOn(store, "find").mockImplementationOnce(async () => {
+      await store.updateClaim(job.jobId, "transcription-attempt", {
+        claimId: null,
+        claimExpiresAt: null,
+        stageAttempts: 0,
+      });
+      return handingOver;
+    });
+
+    await deliver("soap", job.jobId);
+
+    expect(await store.find(job.jobId)).toMatchObject({ stageState: "queued_summary" });
+  });
+
+  it("asks for another delivery when its claim was erased by another writer", async () => {
+    const job = await queuedJob("soap");
+    const erasing = createFakeClinicalNoteProvider();
+    const draft = await erasing.generateSoapDraft();
+    erasing.generateSoapDraft.mockImplementation(async () => {
+      await store.save(job); // a whole-row save from before the claim
+      return draft;
+    });
+
+    await expect(deliver("soap", job.jobId, { soap: erasing })).rejects.toThrow("taken over");
+    await deliver("soap", job.jobId);
+
+    expect(await store.find(job.jobId)).toMatchObject({ stageState: "queued_summary" });
+  });
+
+  it("does not retry a recording that was refused", async () => {
+    const job = await queuedJob("transcription");
+    await store.save({ ...job, storageKey: undefined } as unknown as VoiceJobRecord);
+
+    await deliver("transcription", job.jobId);
+
+    expect(await store.find(job.jobId)).toMatchObject({
+      status: "failed",
+      stageState: "transcription_failed",
+      errorMessage: "Missing uploaded audio storage key",
+    });
   });
 });

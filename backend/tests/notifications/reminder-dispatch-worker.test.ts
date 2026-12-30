@@ -315,6 +315,92 @@ describe("reminderDispatchService - sendDueReminderBatch", () => {
 });
 
 // ============================================================
+// Retries: a resolved job ends Lambda's retries, a rejected one does not
+// ============================================================
+describe("reminder retries", () => {
+  const now = new Date("2026-05-10T08:00:00.000Z");
+
+  function dueReminder(id: string, scheduledAt = "2026-05-10T09:00:00.000Z") {
+    return {
+      id,
+      clinicId: "clinic-1",
+      appointmentId: `appt-${id}`,
+      patientName: "Test Patient",
+      scheduledAt: new Date(scheduledAt),
+      devicePushTokenId: "token-1",
+      status: "pending",
+    };
+  }
+
+  async function runBatch(reminders: Array<ReturnType<typeof dueReminder>>) {
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.spyOn(prisma.reminderDispatch, "findMany").mockResolvedValue(reminders as never);
+    vi.spyOn(prisma.devicePushToken, "findUnique").mockResolvedValue({
+      id: "token-1",
+      expoPushToken: makeValidExpoToken("retry"),
+    } as never);
+    const update = vi.spyOn(prisma.reminderDispatch, "update").mockResolvedValue({} as never);
+    const { sendDueReminderBatch } = await import(
+      "../../src/domain/notifications/reminderDispatchService.js"
+    );
+    const outcome = await sendDueReminderBatch(now).then(
+      () => "resolved",
+      () => "rejected",
+    );
+    const statusOf = (id: string) =>
+      update.mock.calls
+        .map(([call]) => call as { where: { id: string }; data: { status?: string } })
+        .filter((call) => call.where.id === id)
+        .map((call) => call.data.status)
+        .find((status) => status !== undefined) ?? "pending";
+    return { outcome, statusOf };
+  }
+
+  it("keeps a reminder pending after a passing error, sends the rest, then throws", async () => {
+    expoSend
+      .mockRejectedValueOnce(new Error("network down"))
+      .mockResolvedValueOnce([{ status: "ok", id: "ticket-2" }]);
+
+    const { outcome, statusOf } = await runBatch([dueReminder("first"), dueReminder("second")]);
+
+    expect(statusOf("first")).toBe("pending");
+    expect(statusOf("second")).toBe("sent");
+    expect(outcome).toBe("rejected");
+  });
+
+  it("retries when Expo is rate limiting", async () => {
+    expoSend.mockResolvedValueOnce([
+      { status: "error", message: "Slow down", details: { error: "MessageRateExceeded" } },
+    ]);
+
+    const { outcome, statusOf } = await runBatch([dueReminder("limited")]);
+
+    expect(statusOf("limited")).toBe("pending");
+    expect(outcome).toBe("rejected");
+  });
+
+  it("gives up at once, without an alarm, when the device is gone", async () => {
+    expoSend.mockResolvedValueOnce([
+      { status: "error", message: "Not registered", details: { error: "DeviceNotRegistered" } },
+    ]);
+
+    const { outcome, statusOf } = await runBatch([dueReminder("gone")]);
+
+    expect(statusOf("gone")).toBe("failed");
+    expect(outcome).toBe("resolved");
+  });
+
+  it("never sends a reminder once the appointment has started", async () => {
+    const { outcome, statusOf } = await runBatch([dueReminder("late", "2026-05-10T07:59:00.000Z")]);
+
+    expect(expoSend).not.toHaveBeenCalled();
+    expect(statusOf("late")).toBe("failed");
+    expect(outcome).toBe("resolved");
+  });
+});
+
+// ============================================================
 // Task 2: Reminder Worker
 // ============================================================
 describe("reminderWorker", () => {

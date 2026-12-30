@@ -68,7 +68,8 @@ export default tseslint.config(
     languageOptions: { globals: { ...globals.node } },
   },
   {
-    files: ["**/*.cjs"],
+    // Detox e2e specs are CommonJS run by Jest.
+    files: ["**/*.cjs", "mobile/e2e/**/*.js"],
     rules: { "@typescript-eslint/no-require-imports": "off" },
   },
   {

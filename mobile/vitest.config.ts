@@ -9,7 +9,7 @@ export default defineConfig({
     environment: "node",
     globals: true,
     setupFiles: [path.resolve(dirname, "tests/setup-vitest.ts")],
-    exclude: ["node_modules", "dist"],
+    exclude: ["node_modules", "dist", "e2e"],
   },
   resolve: {
     alias: {

@@ -87,17 +87,14 @@ TEXT=$(call GET "/api/v1/voice/jobs/$JOB/transcript" | jq -r '.data.text')
 echo "transcript: ${TEXT:0:150}…"
 
 step "7. Draft the SOAP note from the transcript"
-SOAP=$(call POST "/api/v1/voice/soap/generate" "$(jq -n --arg p "$PATIENT" --arg s "$SESSION" --arg t "$TEXT" \
-  '{patientId: $p, sessionId: $s, transcriptText: $t}')" | jq '.data.sections')
-echo "$SOAP"
+call POST "/api/v1/voice/soap/generate" "$(jq -n --arg p "$PATIENT" --arg s "$SESSION" --arg t "$TEXT" \
+  '{patientId: $p, sessionId: $s, transcriptText: $t}')" | jq '.data.sections'
 
 step "8. Draft the patient-friendly summary"
 call POST "/api/v1/voice/summary/generate" "$(jq -n --arg p "$PATIENT" --arg s "$SESSION" '{patientId: $p, sessionId: $s}')" \
   | jq -r '.data.patientSummary'
 
-step "9. Fill Objective checklist blanks and finalize (locked until deliberately reopened)"
-call PUT "/api/v1/patients/$PATIENT/sessions/$SESSION/note" \
-  "$(jq -n --argjson sections "$SOAP" '{sections: ($sections | .objective |= gsub("___"; "checked"))}')" >/dev/null
+step "9. Finalize (locked until deliberately reopened)"
 call POST "/api/v1/patients/$PATIENT/sessions/$SESSION/note/finalize" '{}' | jq -c '.data | {noteStatus}'
 
 step "10. Export the full note as a PDF"

@@ -1,5 +1,5 @@
 {
-  "about": "Regression eval gate: runs these 14 cases once each with their summary via `npm --workspace backend run eval:soap -- --gate`. Fails on any hard check miss or if scores fall more than `margin` points below baseline (refresh with `--update-baseline`).",
+  "about": "The CI gate (.github/workflows/eval-gate.yml): these 14 cases run once each, with the summary. It fails when any hard check fails, or when a score falls more than `margin` points below its baseline. Refresh the baseline with: npm run eval:soap -- --gate --update-baseline",
   "cases": [
     "lateral-elbow",
     "short-knee",

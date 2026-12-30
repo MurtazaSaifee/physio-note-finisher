@@ -1,7 +1,7 @@
 # How this was built
 
 A solo build, from an empty repo in April 2026 to a deployed Android app, over
-800 commits across development. The interesting part isn't the volume; it's the loop that kept a
+800 commits in the private development repository. The interesting part isn't the volume; it's the loop that kept a
 clinical app honest while moving fast.
 
 ## Phases, not a backlog

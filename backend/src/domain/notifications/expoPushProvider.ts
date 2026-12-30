@@ -9,6 +9,8 @@ export type PushResult = {
   status: "ok" | "error";
   ticketId?: string;
   error?: string;
+  /** Expo's error code, when it gave one. Safe to log; `error` can name the push token. */
+  errorCode?: string;
 };
 
 const expo = new Expo();
@@ -61,7 +63,8 @@ export async function sendReminderPush(
           results.push({
             token,
             status: "error",
-            error: (ticket as { status: "error"; message: string }).message,
+            error: ticket.message,
+            ...(ticket.details?.error ? { errorCode: ticket.details.error } : {}),
           });
         }
       }

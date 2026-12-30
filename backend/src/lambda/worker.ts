@@ -13,8 +13,9 @@ import { once, prepareLambdaRuntime } from "./runtime.js";
  *   retention sweep and reminder dispatch that the long-running worker ran
  *   on timers.
  *
- * Every job handler is idempotent: it re-reads the job and skips work that
- * is already done, so a retried or duplicated event is harmless.
+ * Every job handler re-reads the job and skips work that is already done, so
+ * a duplicated event is harmless. A handler that resolves ends the event's
+ * retries, so it must throw whenever the job still needs another attempt.
  */
 
 const logger = createLogger({ component: "lambdaWorker" });
@@ -91,7 +92,7 @@ async function loadDeployedDeps(): Promise<WorkerDeps> {
   const [
     { prisma },
     { deleteObject },
-    { PrismaVoiceJobStore },
+    { LAMBDA_JOB_ATTEMPTS, PrismaVoiceJobStore },
     { resolveVoiceProviders },
     { createLambdaJobSender },
     voiceWorker,
@@ -137,6 +138,7 @@ async function loadDeployedDeps(): Promise<WorkerDeps> {
         voiceProviders.clinicalNoteProvider,
         voiceProviders.patientSummaryProvider,
         nextStageQueue,
+        { maxAttempts: LAMBDA_JOB_ATTEMPTS },
       ),
     processExport: processExportPointer,
     processCalendar: processGoogleCalendarJob,

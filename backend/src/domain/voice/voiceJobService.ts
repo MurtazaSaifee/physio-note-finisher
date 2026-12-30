@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { VoiceTranscriptPayload } from "../../../../shared/contracts/voice.js";
+import { withConflictRetry } from "../../data/conflictRetry.js";
 
 export type VoiceJobStatus = "queued" | "processing" | "succeeded" | "failed";
 
@@ -28,13 +29,30 @@ export type VoiceJobRecord = {
   updatedAt: string;
   stageState?: VoicePipelineStageState | undefined;
   stageRetries?: StageRetries | undefined;
+  /** Id of the attempt that holds this job (see voiceStageClaim.ts). */
+  claimId?: string | null;
+  /** The attempt is taken for dead once this passes without a renewal. */
+  claimExpiresAt?: string | null;
+  /** Attempts started since the current stage was queued. */
+  stageAttempts?: number;
 };
+
+/** What the stored job must still look like for a conditional save to go through. */
+export type VoiceJobGuard = { claimId: string | null } & Partial<
+  Pick<VoiceJobRecord, "status" | "stageState">
+>;
+
+export type VoiceClaimPatch = Pick<VoiceJobRecord, "claimId" | "claimExpiresAt" | "stageAttempts">;
 
 export interface VoiceJobStore {
   find(jobId: string): Promise<VoiceJobRecord | undefined>;
   findByClinicId(jobId: string, clinicId: string): Promise<VoiceJobRecord | undefined>;
   findByUploadId(clinicId: string, uploadId: string): Promise<VoiceJobRecord | undefined>;
   save(record: VoiceJobRecord): Promise<void>;
+  /** Saves only if the stored job still matches `expected`; false if it does not. */
+  saveIfUnchanged(record: VoiceJobRecord, expected: VoiceJobGuard): Promise<boolean>;
+  /** Changes only the claim fields, and only while `claimId` still holds the job. */
+  updateClaim(jobId: string, claimId: string, patch: VoiceClaimPatch): Promise<boolean>;
   findAll(): Promise<VoiceJobRecord[]>;
   /**
    * Jobs in one clinic created before `createdBefore` that retention has not
@@ -90,6 +108,15 @@ export class VoiceTranscriptNotFoundError extends Error {
 
 const MAX_RETRY_ATTEMPTS = 3;
 
+/**
+ * Tries the worker Lambda gives one job event: the first, plus
+ * maximum_retry_attempts in infra/lambda.tf. Keep the two in step.
+ */
+export const LAMBDA_JOB_ATTEMPTS = 3;
+
+/** Lambda's retries come one and two minutes apart; after this none is coming. */
+const ABANDONED_AFTER_MS = 10 * 60_000;
+
 function nowIso(): string {
   return new Date().toISOString();
 }
@@ -127,6 +154,9 @@ function recordToPrismaData(record: VoiceJobRecord): VoiceJobCreateData {
     attempts: record.attempt,
     resends: record.resends ?? 0,
     ...(record.stageRetries !== undefined ? { stageRetries: record.stageRetries } : {}),
+    claimId: record.claimId ?? null,
+    claimExpiresAt: record.claimExpiresAt ? new Date(record.claimExpiresAt) : null,
+    stageAttempts: record.stageAttempts ?? null,
     createdAt: new Date(record.createdAt),
     updatedAt: new Date(record.updatedAt),
     completedAt: record.status === "succeeded" ? new Date(record.updatedAt) : null,
@@ -151,6 +181,9 @@ function prismaToRecord(row: {
   attempts: number;
   resends: number;
   stageRetries: unknown;
+  claimId?: string | null;
+  claimExpiresAt?: Date | null;
+  stageAttempts?: number | null;
   createdAt: Date;
   updatedAt: Date;
   completedAt: Date | null;
@@ -182,6 +215,9 @@ function prismaToRecord(row: {
     updatedAt: row.updatedAt.toISOString(),
     stageState: row.stageState as VoicePipelineStageState,
     ...(row.stageRetries !== null ? { stageRetries: row.stageRetries as StageRetries } : {}),
+    ...(row.claimId ? { claimId: row.claimId } : {}),
+    ...(row.claimExpiresAt ? { claimExpiresAt: row.claimExpiresAt.toISOString() } : {}),
+    ...(row.stageAttempts ? { stageAttempts: row.stageAttempts } : {}),
   };
 }
 
@@ -210,6 +246,25 @@ export class InMemoryVoiceJobStore implements VoiceJobStore {
 
   async save(record: VoiceJobRecord): Promise<void> {
     this.jobs.set(record.jobId, record);
+  }
+
+  async saveIfUnchanged(record: VoiceJobRecord, expected: VoiceJobGuard): Promise<boolean> {
+    const current = this.jobs.get(record.jobId);
+    if (
+      !current ||
+      (current.claimId ?? null) !== expected.claimId ||
+      (expected.status !== undefined && current.status !== expected.status) ||
+      (expected.stageState !== undefined && current.stageState !== expected.stageState)
+    ) {
+      return false;
+    }
+    this.jobs.set(record.jobId, record);
+    return true;
+  }
+
+  async updateClaim(jobId: string, claimId: string, patch: VoiceClaimPatch): Promise<boolean> {
+    const current = this.jobs.get(jobId);
+    return current ? this.saveIfUnchanged({ ...current, ...patch }, { claimId }) : false;
   }
 
   async findAll(): Promise<VoiceJobRecord[]> {
@@ -285,6 +340,43 @@ export class PrismaVoiceJobStore implements VoiceJobStore {
       create: data,
       update: updateData as Prisma.VoiceJobUncheckedUpdateInput,
     });
+  }
+
+  async saveIfUnchanged(record: VoiceJobRecord, expected: VoiceJobGuard): Promise<boolean> {
+    const { id, ...data } = recordToPrismaData(record);
+    return this.updateWhere(
+      {
+        id: id as string,
+        claimId: expected.claimId,
+        ...(expected.status !== undefined ? { status: expected.status } : {}),
+        ...(expected.stageState !== undefined ? { stageState: expected.stageState } : {}),
+      },
+      data as Prisma.VoiceJobUncheckedUpdateManyInput,
+    );
+  }
+
+  async updateClaim(jobId: string, claimId: string, patch: VoiceClaimPatch): Promise<boolean> {
+    const { claimExpiresAt, ...rest } = patch;
+    return this.updateWhere(
+      { id: jobId, claimId },
+      {
+        ...rest,
+        ...(claimExpiresAt !== undefined
+          ? { claimExpiresAt: claimExpiresAt === null ? null : new Date(claimExpiresAt) }
+          : {}),
+      },
+    );
+  }
+
+  /** One conditional UPDATE, so the database decides which of two writers wins. */
+  private async updateWhere(
+    where: Prisma.VoiceJobWhereInput,
+    data: Prisma.VoiceJobUncheckedUpdateManyInput,
+  ): Promise<boolean> {
+    const { count } = await withConflictRetry(() =>
+      this.prisma.voiceJob.updateMany({ where, data }),
+    );
+    return count === 1;
   }
 
   async findAll(): Promise<VoiceJobRecord[]> {
@@ -396,7 +488,33 @@ export async function getVoiceJobStatus(
   jobId: string,
   clinicId: string,
 ): Promise<VoiceJobRecord> {
-  return findVoiceJob(store, jobId, clinicId);
+  return failedIfAbandoned(await findVoiceJob(store, jobId, clinicId));
+}
+
+/**
+ * A killed worker cannot mark its job failed. When no attempt is working on a
+ * job and no retry is coming either, show it as failed, so the clinician gets
+ * the retry button instead of waiting forever.
+ */
+function failedIfAbandoned(job: VoiceJobRecord): VoiceJobRecord {
+  const failedStage = job.stageState ? FAILED_STAGE[job.stageState] : undefined;
+  if (!failedStage || job.status === "failed") {
+    return job;
+  }
+  const lastSignOfLife = Math.max(
+    Date.parse(job.updatedAt),
+    job.claimExpiresAt ? Date.parse(job.claimExpiresAt) : 0,
+  );
+  const isLastAttempt = Boolean(job.claimId) && (job.stageAttempts ?? 0) >= LAMBDA_JOB_ATTEMPTS;
+  if (Date.now() <= lastSignOfLife + (isLastAttempt ? 0 : ABANDONED_AFTER_MS)) {
+    return job;
+  }
+  return {
+    ...job,
+    status: "failed",
+    stageState: failedStage,
+    errorMessage: "Voice processing stopped before it finished. Please try again.",
+  };
 }
 
 export async function findVoiceJobByUploadId(
@@ -423,6 +541,19 @@ const FAILED_TRANSITIONS: Record<string, VoicePipelineStageState> = {
   transcribing: "transcription_failed",
   generating_soap: "soap_failed",
   generating_summary: "summary_failed",
+};
+
+/** Where a job that stops at a given stage ends up: the stage a manual retry runs again. */
+export const FAILED_STAGE: Partial<Record<VoicePipelineStageState, VoicePipelineStageState>> = {
+  queued_transcription: "transcription_failed",
+  transcribing: "transcription_failed",
+  transcription_succeeded: "soap_failed",
+  queued_soap: "soap_failed",
+  generating_soap: "soap_failed",
+  soap_succeeded: "summary_failed",
+  queued_summary: "summary_failed",
+  generating_summary: "summary_failed",
+  summary_succeeded: "summary_failed",
 };
 
 const QUEUED_FAILURE_TRANSITIONS: Partial<Record<VoicePipelineStageState, VoicePipelineStageState>> = {
@@ -580,7 +711,7 @@ export async function retryVoiceJob(
   jobId: string,
   clinicId: string,
 ): Promise<VoiceJobRecord> {
-  const job = await findVoiceJob(store, jobId, clinicId);
+  const job = failedIfAbandoned(await findVoiceJob(store, jobId, clinicId));
 
   // Stage-aware retry (D-02): only retry the specific failed stage with bounded attempts
   if (job.stageState) {
@@ -618,6 +749,9 @@ export async function retryVoiceJob(
         summary: job.stageRetries?.summary ?? 0,
         [stage]: currentRetries + 1,
       },
+      claimId: null,
+      claimExpiresAt: null,
+      stageAttempts: 0,
       status: "queued",
       attempt: job.attempt + 1,
       errorMessage: null,
@@ -790,15 +924,16 @@ const LEGAL_TRANSITIONS: Record<VoicePipelineStageState, VoicePipelineStageState
   uploading: ["uploaded"],
   uploaded: ["queued_transcription"],
   queued_transcription: ["transcribing"],
-  transcribing: ["transcription_succeeded", "transcription_failed"],
+  // A failed attempt with tries left goes back to the queued stage.
+  transcribing: ["transcription_succeeded", "transcription_failed", "queued_transcription"],
   transcription_succeeded: ["queued_soap"],
   transcription_failed: ["queued_transcription"],
   queued_soap: ["generating_soap"],
-  generating_soap: ["soap_succeeded", "soap_failed"],
+  generating_soap: ["soap_succeeded", "soap_failed", "queued_soap"],
   soap_succeeded: ["queued_summary"],
   soap_failed: ["queued_soap"],
   queued_summary: ["generating_summary"],
-  generating_summary: ["summary_succeeded", "summary_failed"],
+  generating_summary: ["summary_succeeded", "summary_failed", "queued_summary"],
   summary_succeeded: ["succeeded"],
   summary_failed: ["queued_summary"],
   succeeded: [],

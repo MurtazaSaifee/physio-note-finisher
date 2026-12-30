@@ -370,6 +370,10 @@ model VoiceJob {
   attempts               Int            @default(1)
   resends                Int            @default(0)
   stageRetries           Json?
+  // Which worker attempt holds the job (see voiceStageClaim.ts)
+  claimId                String?
+  claimExpiresAt         DateTime?
+  stageAttempts          Int?
 
   @@index([clinicId])
   @@index([clinicId, status])

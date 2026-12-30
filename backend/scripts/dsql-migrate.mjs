@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Aurora DSQL migration runner (see docs/architecture.md for database details).
+ * Aurora DSQL migration runner (see prisma/dsql-migrations/README.md).
  *
  *   node scripts/dsql-migrate.mjs check    # offline: every PostgreSQL migration
  *                                          # has a DSQL twin, and all pass dsql-lint

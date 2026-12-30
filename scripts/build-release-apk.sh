@@ -12,8 +12,9 @@
 # Keep a copy of the key file and its password somewhere safe (a password
 # manager): Android refuses updates signed with a different key.
 #
-# Settings (environment):
-#   API_URL        required https:// base URL of your deployed API
+# Settings (environment, optional):
+#   API_URL        default https://<api_subdomain>.<domain_name>, read from
+#                  infra/terraform.tfvars (kept only on this Mac)
 #   JAVA_HOME      default Homebrew openjdk@21
 set -euo pipefail
 
@@ -26,7 +27,17 @@ KEY_DIR="$HOME/.physio-note-finisher"
 KEYSTORE="$KEY_DIR/release.jks"
 KEY_ALIAS="physio-note-finisher"
 KEYCHAIN_SERVICE="physio-note-finisher-release"
+tfvar() {
+  local file="$ROOT_DIR/infra/terraform.tfvars"
+  [ -f "$file" ] || return 0
+  sed -nE "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*\"([^\"]*)\".*/\1/p" "$file" | head -n 1
+}
 API_URL="${API_URL:-}"
+if [ -z "$API_URL" ]; then
+  domain="$(tfvar domain_name)"
+  subdomain="$(tfvar api_subdomain)"
+  [ -z "$domain" ] || API_URL="https://${subdomain:-api}.$domain"
+fi
 
 mode="build"
 install="false"
@@ -96,7 +107,7 @@ fi
 
 case "$API_URL" in
   https://*) ;;
-  "") echo "✗ Set API_URL=https://<your-api-domain> before running $0." >&2; exit 1 ;;
+  "") echo "✗ Set API_URL, or keep infra/terraform.tfvars on this machine (it names the domain)." >&2; exit 1 ;;
   *) echo "✗ API_URL must be https:// (release builds allow no plain HTTP)." >&2; exit 1 ;;
 esac
 

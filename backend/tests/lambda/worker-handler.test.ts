@@ -1,6 +1,12 @@
+import { existsSync, readFileSync } from "node:fs";
+
 import { describe, expect, it, vi } from "vitest";
 
+import { LAMBDA_JOB_ATTEMPTS } from "../../src/domain/voice/voiceJobService.js";
 import { createWorkerHandler, type WorkerDeps } from "../../src/lambda/worker.js";
+
+// Not part of the public copy of this repository.
+const LAMBDA_TERRAFORM = new URL("../../../infra/lambda.tf", import.meta.url);
 
 function fakeDeps(): { [K in keyof WorkerDeps]: ReturnType<typeof vi.fn> } & WorkerDeps {
   return {
@@ -55,6 +61,13 @@ describe("worker Lambda handler", () => {
     await expect(
       handler({ kind: "job", queue: "export", jobType: "generate_pdf", jobId: "export-1" }),
     ).rejects.toThrow("S3 down");
+  });
+
+  it.runIf(existsSync(LAMBDA_TERRAFORM))("counts the attempts Terraform configures", () => {
+    const terraform = readFileSync(LAMBDA_TERRAFORM, "utf8");
+    const retries = Number(/maximum_retry_attempts\s*=\s*(\d+)/.exec(terraform)?.[1]);
+
+    expect(LAMBDA_JOB_ATTEMPTS).toBe(1 + retries);
   });
 
   it.each([

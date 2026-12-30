@@ -7,7 +7,7 @@
     "expo-asset": "~58.0.21",
     "expo-status-bar": "~58.0.5",
     "react": "19.3.0",
-    "react-native": "0.88.1",
+    "react-native": "0.88.2",
     "react-native-svg": "15.16.0"
   },
   "devDependencies": {
@@ -49,24 +49,27 @@
   },
   "overrides": {
     "@babel/core": "7.29.7",
+    "cross-spawn": "7.1.2",
     "fast-uri": "3.1.9",
     "hono": "4.12.30",
     "js-yaml": "3.15.2",
     "qs": "6.17.1",
     "shell-quote": "1.12.0",
     "@react-native/dev-middleware": {
-      "ws": "7.5.11"
+      "ws": "7.5.14"
     },
     "metro": {
-      "ws": "7.5.11"
+      "ws": "7.5.14"
     },
     "react-devtools-core": {
-      "ws": "7.5.11"
+      "ws": "7.5.14"
     },
     "react-native": {
-      "ws": "7.5.11"
+      "ws": "7.5.14"
     },
     "effect": "3.22.5",
+    "mysql2": "3.27.0",
+    "node-forge": "1.5.0",
     "@expo/fingerprint": {
       "minimatch": "11.0.9"
     }

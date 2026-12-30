@@ -1,16 +1,18 @@
 import {
   advanceToNextPipelineStage,
   createVoiceJobStore,
-  markVoiceJobFailed,
+  type VoiceJobRecord,
   type VoiceJobStore,
   type VoicePipelineStageState,
 } from "../domain/voice/voiceJobService.js";
-import type { VoiceProviders } from "../domain/voice/providers/providerRegistry.js";
 import {
-  failTranscription,
-  runTranscription,
-  startTranscription,
-} from "../domain/voice/transcriptionService.js";
+  claimVoiceStage,
+  failVoiceStageAttempt,
+  finishVoiceStage,
+  VoiceClaimLostError,
+} from "../domain/voice/voiceStageClaim.js";
+import type { VoiceProviders } from "../domain/voice/providers/providerRegistry.js";
+import { failTranscription, runTranscription } from "../domain/voice/transcriptionService.js";
 import { runSoapGeneration } from "../domain/voice/soapGenerationService.js";
 import { runSummaryGeneration } from "../domain/voice/patientSummaryService.js";
 import type {
@@ -25,32 +27,10 @@ import { createLogger } from "../observability/logger.js";
 
 const logger = createLogger({ component: "voiceWorker" });
 
-const JOB_QUEUED_STAGE: Record<string, VoicePipelineStageState> = {
-  transcription: "queued_transcription",
-  soap: "queued_soap",
-  summary: "queued_summary",
-};
-
-const STAGE_ORDER: VoicePipelineStageState[] = [
-  "created",
-  "uploading",
-  "uploaded",
-  "queued_transcription",
-  "transcribing",
-  "transcription_succeeded",
-  "queued_soap",
-  "generating_soap",
-  "soap_succeeded",
-  "queued_summary",
-  "generating_summary",
-  "summary_succeeded",
-  "succeeded",
-];
-
-const QUEUED_TO_FAILED_STAGE: Partial<Record<VoicePipelineStageState, VoicePipelineStageState>> = {
-  queued_transcription: "transcription_failed",
-  queued_soap: "soap_failed",
-  queued_summary: "summary_failed",
+/** The job that starts the next stage, once a job has been queued for it. */
+const NEXT_STAGE_JOB: Partial<Record<VoicePipelineStageState, string>> = {
+  queued_soap: "soap",
+  queued_summary: "summary",
 };
 
 export type StageQueue = {
@@ -137,22 +117,21 @@ export function createLocalStageQueue(input: {
 }
 
 export type VoiceWorker = {
-  startJob(jobId: string, clinicId: string): Promise<void>;
   completeTranscriptionStage(
     jobId: string,
     clinicId: string,
     sttProvider?: SttProvider,
-  ): Promise<void>;
+  ): Promise<VoiceJobRecord>;
   completeSoapStage(
     jobId: string,
     clinicId: string,
     provider?: ClinicalNoteProvider,
-  ): Promise<void>;
+  ): Promise<VoiceJobRecord>;
   completeSummaryStage(
     jobId: string,
     clinicId: string,
     provider?: PatientSummaryProvider,
-  ): Promise<void>;
+  ): Promise<VoiceJobRecord>;
   failJob(jobId: string, clinicId: string, reason: string): Promise<void>;
 };
 
@@ -160,24 +139,27 @@ export function registerVoiceWorker(
   store: VoiceJobStore = createVoiceJobStore(),
 ): VoiceWorker {
   return {
-    async startJob(jobId, clinicId) {
-      await startTranscription(store, jobId, clinicId);
-    },
-    async completeTranscriptionStage(jobId, clinicId, sttProvider) {
-      await runTranscription(store, jobId, clinicId, sttProvider);
-    },
-    async completeSoapStage(jobId, clinicId, provider) {
-      await runSoapGeneration(store, jobId, clinicId, provider);
-    },
-    async completeSummaryStage(jobId, clinicId, provider) {
-      await runSummaryGeneration(store, jobId, clinicId, provider);
-    },
+    completeTranscriptionStage: (jobId, clinicId, sttProvider) =>
+      runTranscription(store, jobId, clinicId, sttProvider),
+    completeSoapStage: (jobId, clinicId, provider) =>
+      runSoapGeneration(store, jobId, clinicId, provider),
+    completeSummaryStage: (jobId, clinicId, provider) =>
+      runSummaryGeneration(store, jobId, clinicId, provider),
     async failJob(jobId, clinicId, reason) {
       await failTranscription(store, jobId, clinicId, reason);
     },
   };
 }
 
+/**
+ * Runs one stage of a voice job. Resolving tells the caller the message is
+ * dealt with; throwing asks for another delivery.
+ *
+ * `maxAttempts` is how many deliveries the caller gives a message that keeps
+ * throwing. Until the last one a failed attempt puts the stage back in its
+ * queue; the last one marks the job failed. The default marks it failed at
+ * once: right for the inline local queue, and what the SQS poller still does.
+ */
 export async function processVoicePipelineJob(
   jobName: string,
   jobId: string,
@@ -186,93 +168,73 @@ export async function processVoicePipelineJob(
   clinicalNoteProvider?: ClinicalNoteProvider,
   patientSummaryProvider?: PatientSummaryProvider,
   stageQueue?: StageQueue,
+  { maxAttempts = 1 }: { maxAttempts?: number } = {},
 ): Promise<void> {
-  const jobRecord = await store.find(jobId);
-  if (!jobRecord) {
-    throw new Error(`Voice job not found: ${jobId}`);
-  }
-  if (jobRecord.stageState === "succeeded" || jobRecord.status === "failed") {
+  const claim = await claimVoiceStage(store, jobId, jobName);
+  if (!claim) {
     return;
   }
 
-  const expectedQueuedStage = JOB_QUEUED_STAGE[jobName];
-  if (!expectedQueuedStage) {
-    logger.warn("voice.worker.unknown_job_name", { jobName, jobId });
-    throw new Error(`Unknown job name: ${jobName}`);
-  }
-
-  if (jobRecord.stageState !== expectedQueuedStage) {
-    const currentIndex = jobRecord.stageState ? STAGE_ORDER.indexOf(jobRecord.stageState) : -1;
-    const expectedIndex = STAGE_ORDER.indexOf(expectedQueuedStage);
-    if (currentIndex > expectedIndex) {
-      logger.info("voice.worker.stale_stage_message_ignored", {
-        jobName,
-        jobId,
-        persistedStage: jobRecord.stageState,
-        expectedQueuedStage,
-      });
-      return;
-    }
-    throw new Error(
-      `SQS jobName ${jobName} does not match queued stage ${jobRecord.stageState ?? "unknown"}`,
-    );
-  }
-
-  const { clinicId, uploadId } = jobRecord;
-  const voiceWorker = registerVoiceWorker(store);
+  const { stage, attempt } = claim;
+  const { clinicId, uploadId } = claim.job;
+  const voiceWorker = registerVoiceWorker(claim.store);
 
   logger.info("voice.worker.job_started", {
     jobName,
     jobId,
     clinicId,
     uploadId,
+    attempt,
+    stageState: claim.job.stageState,
   });
 
   try {
-    await voiceWorker.startJob(jobId, clinicId);
-
-    switch (jobName) {
-      case "transcription": {
-        await voiceWorker.completeTranscriptionStage(jobId, clinicId, sttProvider);
-        const advanced = await advanceToNextPipelineStage(store, jobId, clinicId);
-        if (advanced.stageState === "queued_soap") {
-          await (stageQueue ?? createSqsStageQueue()).add(
-            "soap",
-            { jobId, clinicId, uploadId },
-            {
-              attempts: 3,
-              backoff: { type: "exponential", delay: 1000 },
-              jobId: `${jobId}-soap`,
-            },
-          );
-        }
-        break;
+    let job = claim.job;
+    // An attempt that takes over from a dead one skips what that one finished.
+    if (job.stageState === stage.working) {
+      switch (jobName) {
+        case "transcription":
+          job = await voiceWorker.completeTranscriptionStage(jobId, clinicId, sttProvider);
+          break;
+        case "soap":
+          job = await voiceWorker.completeSoapStage(jobId, clinicId, clinicalNoteProvider);
+          break;
+        case "summary":
+          job = await voiceWorker.completeSummaryStage(jobId, clinicId, patientSummaryProvider);
+          break;
       }
-      case "soap": {
-        await voiceWorker.completeSoapStage(jobId, clinicId, clinicalNoteProvider);
-        const advanced = await advanceToNextPipelineStage(store, jobId, clinicId);
-        if (advanced.stageState === "queued_summary") {
-          await (stageQueue ?? createSqsStageQueue()).add(
-            "summary",
-            { jobId, clinicId, uploadId },
-            {
-              attempts: 3,
-              backoff: { type: "exponential", delay: 1000 },
-              jobId: `${jobId}-summary`,
-            },
-          );
-        }
-        break;
-      }
-      case "summary": {
-        await voiceWorker.completeSummaryStage(jobId, clinicId, patientSummaryProvider);
-        await advanceToNextPipelineStage(store, jobId, clinicId);
-        break;
+      if (job.status === "failed") {
+        // Refused for good (too long, no audio): another try cannot help.
+        logger.warn("voice.worker.job_refused", { jobName, jobId, clinicId });
+        return;
       }
     }
+    if (job.stageState === stage.done) {
+      job = await advanceToNextPipelineStage(claim.store, jobId, clinicId);
+    }
+
+    const nextJob = job.stageState ? NEXT_STAGE_JOB[job.stageState] : undefined;
+    if (nextJob) {
+      await (stageQueue ?? createSqsStageQueue()).add(
+        nextJob,
+        { jobId, clinicId, uploadId },
+        {
+          attempts: 3,
+          backoff: { type: "exponential", delay: 1000 },
+          jobId: `${jobId}-${nextJob}`,
+        },
+      );
+    }
+    await finishVoiceStage(claim);
 
     logger.info("voice.worker.job_completed", { jobName, jobId, clinicId });
   } catch (error) {
+    if (error instanceof VoiceClaimLostError) {
+      // Nothing to record: this attempt no longer owns the job. The next
+      // delivery ignores the job if another attempt has it, or picks it up.
+      logger.warn("voice.worker.claim_lost", { jobName, jobId, clinicId, attempt });
+      throw error;
+    }
     const reason = error instanceof ProviderError && [
       "spokenly_cli_exec_failed",
       "spokenly_cli_output_invalid",
@@ -284,30 +246,25 @@ export async function processVoicePipelineJob(
         : "Voice pipeline job failed";
     const errorCode =
       error instanceof ProviderError ? "voice_provider_request_failed" : "voice_pipeline_job_failed";
+    const isLastAttempt = attempt >= maxAttempts;
     logger.error("voice.worker.job_failed", {
       jobName,
       jobId,
       clinicId,
+      attempt,
+      isLastAttempt,
       errorCode,
       errorClass: error instanceof ProviderError ? "ProviderFailure" : "VoicePipelineFailure",
       isRetryable: error instanceof ProviderError ? error.isRetryable : undefined,
     });
-    const latest = await store.find(jobId);
-    if (latest?.status === "processing") {
-      await markVoiceJobFailed(store, jobId, clinicId, reason);
-    } else if (
-      latest?.status === "queued" &&
-      latest.stageState?.startsWith("queued_")
-    ) {
-      const failedStage = QUEUED_TO_FAILED_STAGE[latest.stageState];
-      await store.save({
-        ...latest,
-        status: "failed",
-        stageState: failedStage ?? latest.stageState,
-        errorMessage: reason,
-        updatedAt: new Date().toISOString(),
-      });
+    try {
+      await failVoiceStageAttempt(claim, reason, isLastAttempt);
+    } catch {
+      // The claim runs out by itself; the original error still has to be thrown.
+      logger.error("voice.worker.failure_not_recorded", { jobName, jobId, clinicId });
     }
     throw error;
+  } finally {
+    claim.stopRenewing();
   }
 }
