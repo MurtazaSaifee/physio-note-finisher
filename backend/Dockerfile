@@ -1,6 +1,6 @@
 # API image for the Docker-only demo (`docker compose up`).
 # Local mode: zero API keys, demo voice providers, files stored in the container.
-FROM node:22-bookworm-slim
+FROM node:24-bookworm-slim
 
 RUN apt-get update \
   && apt-get install -y --no-install-recommends openssl \

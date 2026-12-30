@@ -27,7 +27,7 @@ await build({
   outfile,
   bundle: true,
   platform: "node",
-  target: "node22",
+  target: "node24",
   format: "esm",
   // pg loads its optional native driver only when asked; it is not installed.
   external: ["pg-native"],

@@ -57,7 +57,7 @@ for (const fn of FUNCTIONS) {
     outfile: join(outDir, "index.js"),
     bundle: true,
     platform: "node",
-    target: "node22",
+    target: "node24",
     format: "cjs",
     minify: true,
     sourcemap: "external",
